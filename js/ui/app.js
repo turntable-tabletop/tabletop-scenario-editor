@@ -685,6 +685,8 @@
     battleCallbacks() {
       return {
         onLog: entry => Arena.Panels.appendLog(this, entry),
+
+        onLogReset: entries => { Arena.Panels.clearLog(); for (const e of entries) Arena.Panels.appendLog(this, e); },
         onChange: () => this.render(),
         onFx: ev => Arena.Board.fx(this, ev),
         onTurnStart: c => { this.mode = null; this.selectedId = c.id; this.flyTarget = c.z || 0; this.render(); },

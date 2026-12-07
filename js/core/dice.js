@@ -41,7 +41,11 @@ window.Arena = window.Arena || {};
 
   const pending = () => scripted.length;
 
+  let rolledCount = 0;
+  const rolled = () => rolledCount;
+
   function die(sides) {
+    rolledCount++;
     if (scripted.length) {
       const face = scripted.shift();
       if (!(face >= 1 && face <= sides)) throw new Error(`Scripted die face ${face} doesn't fit a d${sides}`);
@@ -162,5 +166,5 @@ window.Arena = window.Arena || {};
     return String(expr).replace(/^(\d*)d(\d+)/, (_, c, s) => `${(Number(c) || 1) + n}d${s}`);
   }
 
-  Arena.Dice = { parse, die, seed, script, pending, roll, d20, average, distribution, chanceToMeet, critChance, scaleDice, addDice };
+  Arena.Dice = { parse, die, rolled, seed, script, pending, roll, d20, average, distribution, chanceToMeet, critChance, scaleDice, addDice };
 })();

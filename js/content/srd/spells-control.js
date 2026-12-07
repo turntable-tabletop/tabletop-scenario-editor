@@ -210,15 +210,16 @@
       formsFor: t => forms({ maxCR: crOf(t), beastOnly: o.beastOnly }),
       async run(battle, actor, sel) {
         const t = sel.targets[0], foe = battle.hostile(actor, t);
+
+        const list = this.formsFor(t);
+        const form = await chooseForm(battle, actor, o.name, list, foe ? weakest(list) : strongest(list));
+        if (!form) return;
         battle.log(`${actor.name} casts ${o.name} on ${t.name}.`, { actor });
         battle.endConcentration(actor, `switching to ${o.name}`);
         if (foe) {
           const s = await battle.savingThrow(t, "wis", this.casting(actor).dc, { label: o.name, by: actor, source: this });
           if (s.success) return;
         }
-        const list = this.formsFor(t);
-        const form = await chooseForm(battle, actor, o.name, list, foe ? weakest(list) : strongest(list));
-        if (!form) return;
         Transform.assume(battle, t, form);
         const e = battle.addEffect(t, foe ? "polymorphed" : "shapeChanged", { source: actor });
         battle.startConcentration(actor, o.name, [{ target: t, effect: e }]);

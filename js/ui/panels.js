@@ -899,7 +899,9 @@
 
       const long = prompt.options.length > 14;
       $("modalActions").classList.toggle("long", long);
-      $("modalActions").innerHTML = long ? `<input type="search" class="ask-filter" placeholder="Type to filter…" aria-label="Filter the choices"><div class="ask-list">${buttons}</div>` : buttons;
+
+      const back = prompt.canBack ? `<div class="ask-back"><button type="button" class="btn" data-choice="${Arena.Battle.BACK}" title="Choose another action or spell; nothing is spent">← Back</button></div>` : "";
+      $("modalActions").innerHTML = (long ? `<input type="search" class="ask-filter" placeholder="Type to filter…" aria-label="Filter the choices"><div class="ask-list">${buttons}</div>` : buttons) + back;
       const filter = $("modalActions").querySelector(".ask-filter");
       if (filter) filter.oninput = () => {
         const q = filter.value.trim().toLowerCase();

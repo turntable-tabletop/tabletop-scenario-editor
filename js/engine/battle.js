@@ -4,6 +4,8 @@
 
   const defaultSkill = ab => ({ str: "athletics", dex: "acrobatics" })[ab] || null;
 
+  class BackOut extends Error { constructor() { super("Backed out of the action"); } }
+
   class Battle {
     constructor({ grid, combatants, ui }) {
       this.grid = grid;
@@ -861,6 +863,9 @@
         if (ok !== true) { this.log(`${actor.name} can't use ${action.name}: ${ok}.`, { actor }); return false; }
       }
       this.busy = true;
+
+      const prevBack = this._backable, snap = this.snapshotCost(actor), logMark = this.entries.length;
+      this._backable = prevBack ? null : { actor, dice: D().rolled(), print: this.fingerprint() };
       try {
         const t = actor.turn;
         const cost = this.costOf(actor, action, sel);
@@ -957,7 +962,15 @@
           await this.offerNearby("disengaged", { creature: actor }, [actor]);
         await Arena.Objects?.resolveCollapses?.(this);
         await this.resolveFalls();
+      } catch (err) {
+        if (!(err instanceof BackOut)) throw err;
+
+        this.restoreCost(actor, snap);
+        this.entries.length = logMark;
+        this.ui.onLogReset?.(this.entries);
+        return false;
       } finally {
+        this._backable = prevBack;
         this.busy = false;
         this.changed();
         this.checkVictory();
@@ -1372,7 +1385,30 @@
 
     async ask(c, prompt) {
       if (c.controller === "ai" || !this.ui.ask) return prompt.ai ? prompt.ai() : prompt.options[0].id;
-      return this.ui.ask(c, prompt);
+
+      const back = this._backable;
+      const canBack = !!back && back.actor === c && back.dice === D().rolled() && back.print === this.fingerprint();
+      const pick = await this.ui.ask(c, canBack ? { ...prompt, canBack: true } : prompt);
+      if (pick === Battle.BACK && canBack) throw new BackOut();
+      return pick;
+    }
+
+    fingerprint() {
+      return JSON.stringify([this.combatants.map(c => [c.id, c.hp, c.tempHp, c.x, c.y, c.z || 0, c.size, c.dead || false, c.effects.map(e => e.key), c.concentration?.name || null, c.reactionAvailable]), this.zones.length]);
+    }
+
+    snapshotCost(c) {
+      const t = c.turn;
+      return {
+        turn: t ? { ...t, used: { ...(t.used || {}) } } : null,
+        slots: c.spellcasting ? Object.fromEntries(Object.entries(c.spellcasting.slots).map(([l, s]) => [l, s.left])) : null,
+        resources: Object.fromEntries(Object.entries(c.resources || {}).map(([k, r]) => [k, r.left]))
+      };
+    }
+    restoreCost(c, snap) {
+      if (snap.turn) { for (const k of Object.keys(c.turn)) if (!(k in snap.turn)) delete c.turn[k]; Object.assign(c.turn, snap.turn); }
+      if (snap.slots) for (const [l, left] of Object.entries(snap.slots)) c.spellcasting.slots[l].left = left;
+      for (const [k, left] of Object.entries(snap.resources)) if (c.resources[k]) c.resources[k].left = left;
     }
 
     payReaction(c, action) {
@@ -2305,5 +2341,6 @@
     }
   }
 
+  Battle.BACK = "__back__";
   Arena.Battle = Battle;
 })();
