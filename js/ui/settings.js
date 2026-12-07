@@ -1,5 +1,16 @@
 (function () {
   "use strict";
+
+  const CREDITS = `
+    <section class="set-section set-credits"><h3>Credits</h3>
+      <p class="set-note">This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by
+        Wizards of the Coast LLC, available at <a href="https://www.dndbeyond.com/srd" target="_blank" rel="noopener">dndbeyond.com/srd</a>.
+        The SRD 5.2.1 is licensed under the <a href="https://creativecommons.org/licenses/by/4.0/legalcode" target="_blank" rel="noopener">Creative Commons
+        Attribution 4.0 International License</a>. The rules are adapted for automated battles on a grid; some are simplified or not simulated.</p>
+      <p class="set-note">Unofficial and compatible with fifth edition; not made, approved or endorsed by Wizards of the Coast.</p>
+      <p class="set-note">Code: <a href="LICENSE" target="_blank">MIT License</a>. Fonts (Source Sans 3, Libre Baskerville, JetBrains Mono):
+        <a href="fonts/OFL.txt" target="_blank">SIL Open Font License 1.1</a>.</p>
+    </section>`;
   const KEY = "arena.settings";
   const DEFAULTS = { showComputerHp: false };
   let values = { ...DEFAULTS };
@@ -27,7 +38,7 @@
         <section class="set-section"><h3>${s.section}</h3>${s.items.map(o => `
           <label class="set-row"><input type="checkbox" data-set="${o.key}"${values[o.key] ? " checked" : ""}>
             <span><b>${o.label}</b><small>${o.help}</small></span></label>`).join("")}
-        </section>`).join("") + `<p class="set-note">Settings are remembered in this browser.</p>`;
+        </section>`).join("") + `<p class="set-note">Settings are remembered in this browser.</p>` + CREDITS;
     },
     init() {
       const page = document.getElementById("settingsPage");
