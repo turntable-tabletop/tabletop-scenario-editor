@@ -1,0 +1,398 @@
+/*
+ * This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by
+ * Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is
+ * licensed under the Creative Commons Attribution 4.0 International License, available at
+ * https://creativecommons.org/licenses/by/4.0/legalcode. See NOTICE.md.
+ */
+(function () {
+  "use strict";
+  const R = () => Arena.Rules, D = () => Arena.Dice, G = () => Arena.Geometry;
+  const { base, inRange, areaMethods } = Arena.Spells.builders;
+  const avg = expr => Arena.Dice.average(expr);
+  const sameCell = (a, b) => a.x === b.x && a.y === b.y;
+  const has = (cells, c) => cells.some(k => sameCell(k, c));
+
+  function lineFrom(a, b, n) {
+    const ca = G().cellCenter(a.x, a.y), cb = G().cellCenter(b.x, b.y);
+    const steps = Math.max(1, Math.round(G().distanceFt({ x: a.x, y: a.y, size: 1 }, { x: b.x, y: b.y, size: 1 }) / 5));
+    const out = [];
+    for (let i = 0; i <= steps && out.length < n; i++) {
+      const c = G().cellAt(ca.x + (cb.x - ca.x) * i / steps, ca.y + (cb.y - ca.y) * i / steps);
+      if (!has(out, c)) out.push(c);
+    }
+    return out;
+  }
+
+  const ringAround = (c, radiusFt) => G().ring(c.x, c.y, Math.max(1, Math.round(radiusFt / 5)));
+  const touching = (a, b) => G().neighbors(a.x, a.y).some(n => sameCell(n, b));
+
+  function orientation(from, point) {
+    const dx = point.x - from.x, dy = point.y - from.y;
+    const alongY = Math.abs(dx) >= Math.abs(dy);
+    return { alongY, away: alongY ? Math.sign(dx) || 1 : Math.sign(dy) || 1 };
+  }
+
+  function autoCells(battle, from, point, squares) {
+    const { alongY } = orientation(from, point);
+    const half = Math.floor((squares - 1) / 2), out = [];
+    for (let i = -half; i < squares - half; i++) {
+      const x = alongY ? point.x : point.x + i, y = alongY ? point.y + i : point.y;
+      if (battle.grid.inBounds(x, y) && !battle.grid.isWall(x, y) && !battle.grid.isForce(x, y)) out.push({ x, y });
+    }
+    return out;
+  }
+
+  function squareOk(battle, actor, action, cell, first = false) {
+    const g = battle.grid;
+    if (!g.inBounds(cell.x, cell.y)) return "Off the map";
+    if (g.isWall(cell.x, cell.y) || g.isForce(cell.x, cell.y)) return "That's already a wall";
+    const spot = { x: cell.x, y: cell.y, z: 0, size: 1 };
+    if (first) return inRange(battle, actor, { ...spot, effectLine: true }, action.wall.range);
+    return G().distanceFt(actor, spot) <= action.wall.range ? true : "Out of range";
+  }
+
+  function placement(battle, actor, action, st, hover) {
+    const shape = action.wall.shapes.find(s => s.id === st.shape) || action.wall.shapes[0];
+    const bad = list => list.map(c => squareOk(battle, actor, action, c)).find(v => v !== true);
+    if (shape.kind === "ring") {
+      if (!hover) return { cells: [] };
+      const cells = ringAround(hover, shape.radius).filter(c => battle.grid.inBounds(c.x, c.y) && !battle.grid.isWall(c.x, c.y) && !battle.grid.isForce(c.x, c.y));
+      const err = squareOk(battle, actor, action, hover, true);
+      return { cells, center: hover, done: true, error: err === true ? null : err };
+    }
+    if (shape.kind === "line") {
+      if (!st.anchor) return { cells: hover ? [hover] : [], error: hover ? squareOk(battle, actor, action, hover, true) : null };
+      const cells = hover ? lineFrom(st.anchor, hover, shape.squares) : [st.anchor];
+      return { cells, done: !!hover, error: bad(cells) };
+    }
+
+    const cells = [...st.cells];
+    let error = null;
+    if (hover && !has(cells, hover)) {
+      error = squareOk(battle, actor, action, hover, !cells.length);
+      if (error === true) error = cells.length >= shape.squares ? `That's all ${shape.squares} squares`
+        : !cells.length || (shape.kind === "path" ? touching(cells[cells.length - 1], hover) : cells.some(c => touching(c, hover))) ? null
+        : shape.kind === "path" ? "The path must continue from its last square" : "Each panel must touch the wall so far";
+      if (!error) cells.push(hover);
+    }
+    return { cells, done: false, error };
+  }
+
+  function checkPlaced(battle, actor, action, w) {
+    const shape = action.wall.shapes.find(s => s.id === w.shape);
+    if (!shape || !w.cells?.length) return null;
+    if (shape.kind === "ring" ? !w.center || squareOk(battle, actor, action, w.center, true) !== true || w.cells.some(c => !battle.grid.inBounds(c.x, c.y))
+      : w.cells.some((c, i) => squareOk(battle, actor, action, c, i === 0) !== true)) return null;
+    if (shape.kind !== "ring" && w.cells.length > shape.squares) return null;
+    return { shape, cells: w.cells, center: w.center, side: w.side };
+  }
+
+  function placedCells(battle, actor, action, sel, from = actor) {
+    const p = sel.wall && checkPlaced(battle, actor, action, sel.wall);
+    if (p) return p.cells;
+    return sel.point ? autoCells(battle, from, sel.point, action.wall.auto) : [];
+  }
+
+  function hotSide(battle, actor, action, sel, cells) {
+    const p = sel.wall && checkPlaced(battle, actor, action, sel.wall);
+    const side = p?.side || (p?.shape.kind === "ring" ? "inside" : "far");
+    const out = [], g = battle.grid;
+    const seen = new Set(cells.map(c => G().key(c.x, c.y)));
+    for (const w of cells) for (let r = 1; r <= 2; r++) for (const c of G().ring(w.x, w.y, r)) {
+      const k = G().key(c.x, c.y);
+      if (seen.has(k) || !g.inBounds(c.x, c.y) || g.isWall(c.x, c.y)) continue;
+      let ok;
+      if (p?.shape.kind === "ring") {
+        const d = G().cellSteps(c.x, c.y, p.center.x, p.center.y), rr = Math.round(p.shape.radius / 5);
+        ok = side === "inside" ? d < rr : d > rr && d <= rr + 2;
+      } else {
+
+        const near = cells.reduce((b, k2) => G().cellSteps(c.x, c.y, k2.x, k2.y) < G().cellSteps(c.x, c.y, b.x, b.y) ? k2 : b, cells[0]);
+        const dc = G().distanceFt(actor, { x: c.x, y: c.y, size: 1 }), dw = G().distanceFt(actor, { x: near.x, y: near.y, size: 1 });
+        ok = side === "far" ? dc > dw : dc < dw;
+      }
+      if (ok) { seen.add(k); out.push(c); }
+    }
+    return out;
+  }
+
+  function wallArea(o) {
+    return {
+      target: { type: "square", size: 5, range: o.range },
+      wall: { range: o.range, auto: o.auto, shapes: o.shapes, sides: o.sides || null },
+      areaCells(battle, actor, point, from = actor) { return autoCells(battle, from, point, o.auto); },
+      validPoint(battle, actor, point, from = actor) {
+        if (battle.grid.isWall(point.x, point.y) || battle.grid.isForce(point.x, point.y)) return "That's a wall";
+        return inRange(battle, actor, { x: point.x, y: point.y, z: 0, size: 1 }, o.range, from);
+      },
+      saveOrigin(battle, actor, sel) { const c = sel.point || sel.wall?.cells?.[0]; return { x: c.x, y: c.y, z: 0, point: true }; },
+      affected(battle, actor, sel, from = actor) {
+        const cells = placedCells(battle, actor, this, sel, from);
+        return battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && cells.some(k => battle.covers(c, k.x, k.y)));
+      }
+    };
+  }
+
+  async function caughtSave(battle, actor, spell, sel, { ability, damage, type, half = true, label }) {
+    const dc = spell.casting(actor).dc, roll = D().roll(damage);
+    for (const t of spell.affected(battle, actor, sel)) {
+      const s = await battle.savingThrow(t, ability, dc, { label: label || spell.name, by: actor, origin: spell.saveOrigin(battle, actor, sel) });
+      const amount = battle.saveDamage(t, roll.total, s.success, half, ability);
+      if (amount > 0) await battle.dealDamage(t, amount, type, { attacker: actor, source: spell, detail: `${label || spell.name}: ${roll.text}${amount !== roll.total ? " → halved" : ""}` });
+    }
+  }
+
+  function shoveOut(battle, name) {
+    for (const c of battle.combatants) {
+      if (c.dead || battle.canStandAt(c, c.x, c.y)) continue;
+      const spot = battle.nearestFreeSquare(c);
+      if (!spot) continue;
+      c.x = spot.x; c.y = spot.y;
+      battle.log(`${c.name} is pushed out of the way of the ${name}.`, { actor: c });
+    }
+  }
+
+  function raiseWall(battle, actor, cells, name, force = false) {
+    const g = battle.grid, tiles = [], forced = [];
+    let zoneId = null;
+    if (force) {
+      g.force = g.force || new Set();
+      for (const k of cells) { const i = k.y * g.width + k.x; if (!g.force.has(i)) { g.force.add(i); forced.push(i); } }
+      zoneId = battle.addZone({ owner: actor, name, cells, affectsAll: true, enter: false, endTurn: false, forceWall: true }).id;
+    } else {
+      for (const k of cells) {
+        const i = k.y * g.width + k.x;
+        if (g.tiles[i] === "wall") continue;
+        tiles.push({ i, old: g.tiles[i] });
+        g.tiles[i] = "wall";
+      }
+    }
+    shoveOut(battle, name);
+    battle.changed();
+    return battle.addEffect(actor, "wallRaised", { source: actor, data: { name, tiles, forced, zoneId } });
+  }
+
+  const sideValue = (battle, actor, list, per) => list.reduce((s, t) => s + (battle.hostile(actor, t) ? per(t) : -per(t) * 1.5), 0);
+
+  Arena.Walls = { lineFrom, ringAround, placement, checkPlaced, placedCells, hotSide, autoCells, wallArea };
+
+  Arena.Effects.add({
+    wallRaised: {
+      name: "Holding up a wall", tone: "good", label: e => `Maintaining ${e.data.name}`,
+      text: "A wall you made stands while you concentrate.",
+      onRemove(battle, c, e) {
+        for (const t of e.data.tiles) battle.grid.tiles[t.i] = t.old;
+        for (const i of e.data.forced || []) battle.grid.force?.delete(i);
+        if (e.data.zoneId !== null && e.data.zoneId !== undefined) { const z = battle.zones.find(x => x.id === e.data.zoneId); if (z) battle.removeZone(z); }
+        battle.changed();
+        battle.log(`The ${e.data.name} disappears.`, {});
+      }
+    },
+    resilientSphere: {
+      name: "Resilient Sphere", tone: "bad", speedZero: true, sealed: true,
+      text: "Sealed in a sphere of force: nothing (attacks, damage) gets in or out, and it can't move. A Strength check can't break it; Disintegrate would."
+    },
+    gustingWind: {
+      name: "Gust of Wind", tone: "good",
+      text: "A strong wind blows from you: each turn you can use a Bonus Action to send it in a new direction.",
+      grantsActions: (e, c) => [{
+        ...areaMethods({ shape: "line", size: 60 }),
+        id: "gust-again", name: "Gust of Wind: blow again", cost: "bonus", tags: ["spell-rider"],
+        text: "Bonus Action: the wind blasts along a new 60-foot line; each creature in it makes a Strength save or is pushed 15 ft away from you.",
+        async run(battle, actor, sel) { await gust(battle, actor, this, sel, e.data.dc); },
+        estimate(battle, actor, sel) { return this.affected(battle, actor, sel).reduce((s, t) => s + (battle.hostile(actor, t) ? 2 * battle.failChance(t, "str", e.data.dc) : -2), 0); }
+      }]
+    }
+  });
+
+  async function gust(battle, actor, area, sel, dc) {
+    battle.log(`A gust of wind roars away from ${actor.name}.`, { actor });
+    for (const t of area.affected(battle, actor, sel)) {
+      const s = await battle.savingThrow(t, "str", dc, { label: "Gust of Wind", by: actor });
+      if (!s.success) await battle.push(actor, t, 15);
+    }
+  }
+
+  function areaWall(o) {
+    return {
+      ...base({ name: o.name, level: o.level, concentration: true, text: o.text }),
+      ...wallArea(o),
+      tags: ["spell", "concentration", "zone"],
+      summary(actor) { return `DC ${this.casting(actor).dc} ${o.ability.toUpperCase()} · ${o.summary}`; },
+      async run(battle, actor, sel) {
+        battle.endConcentration(actor, `switching to ${o.name}`);
+        const up = Math.max(0, (sel.slotLevel || o.level) - o.level);
+        const dmg = `${o.dice + up * (o.perLevel ?? 1)}d${o.die}`;
+        const dc = this.casting(actor).dc;
+        const cells = placedCells(battle, actor, this, sel);
+        battle.log(`${actor.name} casts ${o.name}.`, { actor });
+        if (o.onCast !== false) await caughtSave(battle, actor, this, sel, { ability: o.ability, damage: dmg, type: o.castType || o.type, half: true });
+        battle.addZone({
+          owner: actor, name: o.name, cells, concentration: true, affectsAll: true, enter: o.enter !== false, endTurn: true,
+          damage: o.zoneDamage === false ? undefined : dmg, type: o.type, save: o.zoneSave ? { ability: o.ability, dc } : null, half: !!o.zoneSave,
+          obscures: o.opaque ? "heavy" : undefined, slows: o.slows, blocksMissiles: o.blocksMissiles
+        });
+
+        if (o.sides) battle.addZone({ owner: actor, name: `${o.name} (heat)`, cells: hotSide(battle, actor, this, sel, cells), concentration: true, affectsAll: true, enter: false, endTurn: true, damage: dmg, type: o.type });
+        battle.startConcentration(actor, o.name, []);
+      },
+      estimate(battle, actor, sel, from = actor) {
+        if (actor.concentration) return 0;
+        const dc = this.casting(actor).dc, d = avg(`${o.dice}d${o.die}`);
+        const now = o.onCast === false ? 0 : sideValue(battle, actor, this.affected(battle, actor, sel, from), t => d * (0.5 + battle.failChance(t, o.ability, dc) / 2));
+
+        const cells = placedCells(battle, actor, this, sel, from);
+        const near = battle.combatants.filter(c => R().isActive(c) && cells.some(k => G().distanceFt(c, { x: k.x, y: k.y, size: 1 }) <= (o.sides ? 10 : 5)));
+        return now + sideValue(battle, actor, near, () => d * 0.4) + (o.extraValue ? o.extraValue(battle, actor) : 0);
+      }
+    };
+  }
+
+  function solidWall(o) {
+    return {
+      ...base({ name: o.name, level: o.level, concentration: true, text: o.text }),
+      ...wallArea({ range: 120, auto: 20, shapes: o.shapes }),
+      tags: ["spell", "concentration", "wall"],
+      summary: () => o.summary,
+      async run(battle, actor, sel) {
+        battle.endConcentration(actor, `switching to ${o.name}`);
+        const cells = placedCells(battle, actor, this, sel);
+        battle.log(`${actor.name} casts ${o.name}.`, { actor });
+        if (o.damage) {
+          const up = Math.max(0, (sel.slotLevel || o.level) - o.level);
+          await caughtSave(battle, actor, this, sel, { ability: "dex", damage: `${o.damage.dice + up * 2}d${o.damage.die}`, type: o.damage.type });
+        }
+        const e = raiseWall(battle, actor, cells, o.name, !!o.force);
+        battle.startConcentration(actor, o.name, [{ target: actor, effect: e }]);
+      },
+
+      estimate(battle, actor, sel, from = actor) {
+        if (actor.concentration || !o.damage) return 0;
+        const dc = this.casting(actor).dc, d = avg(`${o.damage.dice}d${o.damage.die}`);
+        return sideValue(battle, actor, this.affected(battle, actor, sel, from), t => d * (0.5 + battle.failChance(t, "dex", dc) / 2));
+      }
+    };
+  }
+
+  const PANELS = { id: "panels", kind: "panels", name: "Ten 10-ft panels, each touching another", squares: 20 };
+  const DOME = { id: "dome", kind: "ring", name: "Dome or globe, 10-ft radius", radius: 10 };
+  const SMALL_DOME = { id: "dome5", kind: "ring", name: "Dome or globe, 5-ft radius", radius: 5 };
+  const STRAIGHT = n => ({ id: "line", kind: "line", name: `Straight, up to ${n * 5} ft`, squares: n });
+  const PATH = n => ({ id: "path", kind: "path", name: `Any shape, up to ${n * 5} ft`, squares: n });
+  const RING = (ft) => ({ id: "ring", kind: "ring", name: `Ring, ${ft} ft across`, radius: ft / 2 });
+
+  const list = [
+    areaWall({
+      name: "Wall of Fire", level: 4, auto: 12, range: 120, ability: "dex", dice: 5, die: 8, type: "fire", opaque: true, sides: true,
+      shapes: [STRAIGHT(12), PATH(12), RING(20)],
+      summary: "an opaque wall of flame, 5d8 Fire",
+      text: "Concentration. A wall of fire up to 60 ft long, 20 ft high and 1 ft thick, or a ring up to 20 ft across, appears within 120 ft; it blocks sight. You place it square by square and choose which side burns (inside or outside for a ring). Creatures in its area make a Dexterity save, taking 5d8 Fire damage (half on a success). A creature that ends its turn within 10 ft of the burning side, or enters the wall or ends its turn inside it, takes 5d8 Fire damage. +1d8 per slot level above 4."
+    }),
+    areaWall({
+      name: "Wall of Thorns", level: 6, auto: 12, range: 120, ability: "dex", dice: 7, die: 8, type: "slashing", castType: "piercing", opaque: true, slows: 4, zoneSave: true,
+      shapes: [STRAIGHT(12), PATH(12), RING(20)],
+      summary: "a wall of thorns, 7d8 Piercing",
+      text: "Concentration. A wall of tangled brush up to 60 ft long, 10 ft high and 5 ft thick, or a circle 20 ft across, appears within 120 ft; it blocks sight. Creatures in its area make a Dexterity save, taking 7d8 Piercing damage (half on a success). Moving through it costs 4 feet for every foot, and a creature that enters it for the first time on a turn or ends its turn there makes a Dexterity save, taking 7d8 Slashing damage (half on a success). +1d8 per slot level above 6 (both damages)."
+    }),
+    areaWall({
+      name: "Blade Barrier", level: 6, auto: 20, range: 90, ability: "dex", dice: 6, die: 10, type: "force", slows: true, zoneSave: true, onCast: false,
+      shapes: [STRAIGHT(20), RING(60)],
+      summary: "a wall of whirling blades, 6d10 Force",
+      text: "Concentration. A straight wall of whirling blades up to 100 ft long, 20 ft high and 5 ft thick, or a ring up to 60 ft across, appears within 90 ft. It is Difficult Terrain, and a creature that enters it for the first time on a turn or ends its turn there makes a Dexterity save, taking 6d10 Force damage (half on a success). (The Three-Quarters Cover it gives isn't simulated.)"
+    }),
+    areaWall({
+      name: "Wind Wall", level: 3, auto: 10, range: 120, ability: "str", dice: 4, die: 8, type: "bludgeoning", zoneDamage: false, enter: false, blocksMissiles: true,
+      shapes: [PATH(10), STRAIGHT(10)],
+      summary: "a wall of wind that stops arrows, 4d8 Bludgeoning",
+      text: "Concentration. A wall of strong wind up to 50 ft long, 15 ft high and 1 ft thick rises within 120 ft, in any shape as long as it makes one continuous path along the ground. Creatures in its area make a Strength save, taking 4d8 Bludgeoning damage (half on a success). Arrows, bolts and other ordinary missiles shot through it are blown away. (Fog and small flying creatures being held back aren't simulated.)",
+
+      extraValue: (battle, actor) => battle.enemiesOf(actor).filter(e => R().isActive(e) && e.actions.some(a => a.weapon && (a.weapon.range || a.tags?.includes("ranged")))).length * 6
+    }),
+    solidWall({
+      name: "Wall of Stone", level: 5, summary: "a stone wall of ten 10-ft panels",
+      shapes: [PANELS, { id: "thin", kind: "panels", name: "Ten 10 × 20-ft panels, 3 inches thick", squares: 40 }],
+      text: "Concentration. A nonmagical wall of solid stone appears within 120 ft: ten 10-foot panels, 6 inches thick, each touching at least one other (or ten 10 × 20-ft panels, 3 inches thick). You place it square by square, so it can bend, close off a corridor or box someone in. Creatures in the way are pushed aside. It blocks movement, sight and attacks while the spell lasts. (Panels can't be broken, bridges and ramps aren't drawn, and the wall doesn't become permanent.)"
+    }),
+    solidWall({
+      name: "Wall of Ice", level: 6, summary: "an ice wall or dome, 10d6 Cold", damage: { dice: 10, die: 6, type: "cold" },
+      shapes: [PANELS, DOME, SMALL_DOME],
+      text: "Concentration. A wall of ice appears within 120 ft: a dome or globe up to 10 ft in radius, or ten 10-foot panels 1 ft thick, each touching another. Creatures in its area are pushed aside and make a Dexterity save, taking 10d6 Cold damage (half on a success). +2d6 per slot level above 6. (Breaking panels and the freezing air left behind aren't simulated.)"
+    }),
+    solidWall({
+      name: "Wall of Force", level: 5, summary: "an invisible wall nothing gets through", force: true,
+      shapes: [PANELS, DOME, SMALL_DOME],
+      text: "Concentration. An invisible wall of force appears within 120 ft: a dome or globe up to 10 ft in radius, or ten 10-foot panels, each touching another. Creatures in the way are pushed aside. You can see through it, but nothing passes it: no movement, no attack, no spell or area, and nothing can be targeted through it (it gives Total Cover). Teleporting to a spot you can see on the other side still works. It can't be damaged or dispelled."
+    }),
+    {
+      ...base({ name: "Gust of Wind", level: 2, concentration: true, text: "Concentration. A line of strong wind 60 ft long blasts from you. Each creature in it makes a Strength save or is pushed 15 ft away from you. On each of your later turns you can use a Bonus Action to send the wind in a new direction. (Moving against the wind costing double, and the wind dispersing gas, aren't simulated.)" }),
+      ...areaMethods({ shape: "line", size: 60 }),
+      tags: ["spell", "concentration"],
+      summary(actor) { return `DC ${this.casting(actor).dc} STR · push 15 ft`; },
+      async run(battle, actor, sel) {
+        battle.endConcentration(actor, "switching to Gust of Wind");
+        const dc = this.casting(actor).dc;
+        await gust(battle, actor, this, sel, dc);
+        const e = battle.addEffect(actor, "gustingWind", { source: actor, data: { dc } });
+        battle.startConcentration(actor, "Gust of Wind", [{ target: actor, effect: e }]);
+      },
+
+      estimate(battle, actor, sel, from = actor) {
+        if (actor.concentration) return 0;
+        const dc = this.casting(actor).dc;
+        return this.affected(battle, actor, sel, from).reduce((s, t) => s + (battle.hostile(actor, t) ? (battle.distance(from, t) <= 10 ? 4 : 1.5) * battle.failChance(t, "str", dc) : -2), 0);
+      }
+    },
+    {
+      ...base({ name: "Resilient Sphere", level: 4, concentration: true, text: "Concentration. A creature (Large or smaller) within 30 ft is sealed in a sphere of force for 1 minute: an unwilling creature makes a Dexterity save to avoid it. Nothing can pass into or out of the sphere, so attacks and damage don't reach the creature and it can't hurt anyone outside. (Rolling the sphere along isn't simulated: the creature stays put.)" }),
+      range: 30,
+      target: { type: "creature", who: "any", range: 30 },
+      tags: ["spell", "concentration", "control"],
+      validTarget: (b, a, t, from = a) => (t.size || 1) > 2 ? "Too large" : inRange(b, a, t, 30, from),
+      summary(actor) { return `DC ${this.casting(actor).dc} DEX · seal a creature away`; },
+      async run(battle, actor, sel) {
+        const t = sel.targets[0];
+        battle.endConcentration(actor, "switching to Resilient Sphere");
+        battle.log(`${actor.name} casts Resilient Sphere on ${t.name}.`, { actor });
+        if (battle.hostile(actor, t)) {
+          const s = await battle.savingThrow(t, "dex", this.casting(actor).dc, { label: "Resilient Sphere", by: actor });
+          if (s.success) return;
+        }
+        const e = battle.addEffect(t, "resilientSphere", { source: actor });
+        battle.log(`A shimmering sphere closes around ${t.name}.`, { actor });
+        battle.startConcentration(actor, "Resilient Sphere", [{ target: t, effect: e }]);
+      },
+
+      estimate(battle, actor, sel) {
+        const t = sel.targets?.[0];
+        if (!t || actor.concentration || R().hasEffect(t, "resilientSphere")) return 0;
+        if (!battle.hostile(actor, t)) return t.hp <= 0 || (R().isBloodied(t) && battle.enemiesOf(actor).some(e => R().isActive(e) && battle.distance(e, t) <= 10)) ? 8 : 0;
+        const others = battle.enemiesOf(actor).filter(e => R().isActive(e) && e !== t).length;
+        return others || battle.alliesOf(actor, true).length > 1 ? battle.failChance(t, "dex", this.casting(actor).dc) * Math.min(25, 6 + (parseFloat(t.template.cr) || R().charLevel?.(t) || 3)) : 0;
+      }
+    },
+    {
+      ...base({ name: "Forcecage", level: 7, text: "An invisible cage of force, a 10-foot cube, appears within 100 ft for 1 hour (no Concentration). A creature completely inside is trapped: it can't leave, and nothing can get in. Attacks and spells pass between the bars. (Leaving by teleportation or planar travel, and the solid-box version, aren't simulated; creatures only partly inside are left where they are.)" }),
+      ...areaMethods({ shape: "square", size: 10, range: 100 }),
+      tags: ["spell", "control"],
+      summary: () => "trap creatures in a 10-ft cage",
+      cageCells: point => G().footprint(point.x, point.y, 2),
+      trapped(battle, cells) { return battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && G().footprint(c.x, c.y, c.size).every(k => cells.some(q => q.x === k.x && q.y === k.y))); },
+      areaCells(battle, actor, point) { return this.cageCells(point); },
+      async run(battle, actor, sel) {
+        const cells = this.cageCells(sel.point);
+        battle.addZone({ owner: actor, name: "Forcecage", cells, affectsAll: true, enter: false, endTurn: false, blocksEntry: () => true, blocksExit: () => true });
+        const caught = this.trapped(battle, cells);
+        battle.log(`${actor.name} casts Forcecage${caught.length ? `, trapping ${caught.map(c => c.name).join(" and ")}` : ""}.`, { actor });
+      },
+
+      estimate(battle, actor, sel) {
+        if (!sel.point) return 0;
+        return this.trapped(battle, this.cageCells(sel.point)).reduce((s, t) => {
+          const reach = !t.actions.some(a => a.weapon?.range || a.tags?.includes("ranged") || a.tags?.includes("spell"));
+          return s + (battle.hostile(actor, t) ? (reach ? 18 : 4) : -12);
+        }, 0);
+      }
+    }
+  ];
+  Arena.Spells.add(list);
+})();

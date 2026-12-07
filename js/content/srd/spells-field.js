@@ -1,0 +1,593 @@
+/*
+ * This work includes material from the System Reference Document 5.2.1 ("SRD 5.2.1") by
+ * Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is
+ * licensed under the Creative Commons Attribution 4.0 International License, available at
+ * https://creativecommons.org/licenses/by/4.0/legalcode. See NOTICE.md.
+ */
+(function () {
+  "use strict";
+  const R = () => Arena.Rules, D = () => Arena.Dice, G = () => Arena.Geometry;
+  const { base, inRange, areaMethods, buffSpell } = Arena.Spells.builders;
+  const avg = expr => Arena.Dice.average(expr);
+  const UNDEAD_OR_CONSTRUCT = /undead|construct/i;
+  const exempt = c => UNDEAD_OR_CONSTRUCT.test(c.template?.type || "");
+
+  const sideValue = (battle, actor, list, per) => list.reduce((s, t) => s + (battle.hostile(actor, t) ? per(t) : -per(t) * 1.5), 0);
+  const casters = (battle, list) => list.filter(c => R().isActive(c) && Object.values(c.spellcasting?.slots || {}).some(s => s.left > 0));
+
+  Arena.Effects.add({
+    featherFalling: {
+      name: "Feather Fall", tone: "good", safeFall: true,
+      text: "Falls slowly for a minute: lands without taking falling damage."
+    },
+    spiderClimb: {
+      name: "Spider Climb", tone: "good", climbs: true,
+      text: "Can move up, down and across walls and along the ceiling at its normal Speed, hands free. It stays put on a wall or the ceiling."
+    },
+    reverseGravity: {
+      name: "Reverse Gravity", tone: "bad", aloft: true,
+      text: "Fallen upward: it floats at the top of the area and can't move unless it can fly. When the spell ends, it falls."
+    },
+    telekineticHold: {
+      name: "Held aloft", tone: "bad", aloft: true,
+      text: "Held up in the air by Telekinesis. It falls when the hold ends."
+    },
+    telekinesis: {
+      name: "Telekinesis", tone: "good",
+      text: "A Magic action each turn moves a creature up to 30 ft (Strength save) or lifts it into the air.",
+      label: () => "Telekinesis",
+      grantsActions: (e, c) => [telekinesisAction(e)],
+
+      onRemove(battle, c, e) {
+        for (const t of battle.combatants) for (const x of [...t.effects]) if (x.sourceId === c.id && x.data?.tk) battle.removeEffect(t, x);
+      }
+    },
+    etherealPlane: {
+      name: "Ethereal", tone: "good", untargetable: true, noAttacks: true, blocksSpells: true, passThroughCreatures: true,
+      text: "In the Border Ethereal (Etherealness): it can't be seen, targeted or affected by creatures on the battlefield, and it can't affect them. It moves through creatures (not walls). Returning is free on its turn.",
+      grantsActions: (e, c) => [{
+        id: "ethereal-return", name: "Return from the Ethereal Plane", cost: "free", tags: ["spell-rider"], target: { type: "none" },
+        text: "End Etherealness and step back onto the battlefield where you are (shoved to the nearest free space if someone is there).",
+        async run(battle, actor) { battle.removeEffect(actor, e); battle.log(`${actor.name} returns from the Ethereal Plane.`, { actor }); },
+        estimate: () => 0
+      }],
+      onRemove(battle, c) {
+        if (battle.canStandAt(c, c.x, c.y)) return;
+        const spot = battle.nearestFreeSquare(c);
+        if (!spot) return;
+        const feet = Arena.Geometry.distanceFt(c, { x: spot.x, y: spot.y, size: c.size });
+        c.x = spot.x; c.y = spot.y;
+        battle.log(`${c.name} is shunted ${feet} ft to a free space.`, { actor: c });
+        battle.dealDamage(c, feet * 2, "force", { detail: `Shunted ${feet} ft` });
+      }
+    },
+    stormOfVengeance: {
+      name: "Storm of Vengeance", tone: "good",
+      text: "A storm rages above the battlefield: something new happens at the start of each of your turns.",
+      async onTurnStart(battle, c, e) { await storm(battle, c, e); }
+    },
+    tsunami: {
+      name: "Tsunami", tone: "good", label: e => `Tsunami (${e.data.height} ft high)`,
+      text: "Your wall of water rolls 50 feet farther from you at the start of each of your turns, carrying the creatures in it; each turn it's 50 feet lower and hits 1d10 softer.",
+      async onTurnStart(battle, c, e) { if (e.data.armed) await rollWave(battle, c, e); },
+      onTurnEnd(battle, c, e) {
+        if (!e.data.armed) { e.data.armed = true; return; }
+        e.data.height -= 50; e.data.dice -= 1;
+        if (e.data.height <= 0 || e.data.dice <= 0) battle.endConcentration(c, "the wave has spent itself");
+        battle.changed();
+      }
+    },
+    tsunamiHeld: {
+      name: "Held by the Wave", tone: "bad", speedZero: true,
+      text: "Failed its Strength (Athletics) check in the tsunami: it can't move this turn."
+    },
+    earthquake: {
+      name: "Earthquake", tone: "good",
+      text: "The ground shakes in the area: at the end of each of your turns, creatures on the ground there make a Dexterity save or fall Prone and lose Concentration.",
+      async onTurnEnd(battle, c, e) {
+        const z = battle.zones.find(x => x.id === e.data.zoneId);
+        if (z) await shake(battle, c, z, e.data.dc);
+      }
+    }
+  });
+
+  async function shake(battle, actor, zone, dc) {
+    battle.log("The ground heaves.", { actor });
+    for (const t of battle.combatants.filter(o => !o.dead && !R().isRemoved(o) && !(o.z > 0) && battle.inZone(zone, o))) {
+      const s = await battle.savingThrow(t, "dex", dc, { label: "Earthquake", by: actor });
+      if (s.success) continue;
+      if (!R().hasEffect(t, "prone")) battle.addEffect(t, "prone", { source: actor });
+      if (t.concentration) battle.endConcentration(t, "the earthquake");
+    }
+  }
+
+  async function telekinesisMove(battle, actor, t, dc, castBy) {
+    if (R().sizeRank(t) > 4) { battle.log(`${t.name} is too big to move with Telekinesis.`, { actor }); return; }
+    const s = await battle.savingThrow(t, "str", dc, { label: "Telekinesis", by: actor });
+    if (s.success) { battle.log(`${t.name} resists the telekinetic grip.`, { actor: t }); return; }
+    const ends = battle.untilEndOfNextTurn(actor);
+
+    for (const x of [...t.effects]) if (x.sourceId === actor.id && x.data?.tk) battle.removeEffect(t, x);
+    const choice = await battle.ask(actor, {
+      title: "Telekinesis", text: `Move ${t.name} up to 30 ft: lift it into the air, or move it to a square?`,
+      options: [{ id: "up", label: "Lift it 30 ft", primary: true }, { id: "move", label: "Move it to a square" }, { id: "stay", label: "Just hold it" }],
+      ai: () => (R().canFly(t) ? "stay" : "up")
+    });
+    if (choice === "up") {
+      const top = Math.min((t.z || 0) + 30, battle.grid.maxZ(t.size));
+      if (top > (t.z || 0)) { t.z = top; battle.addEffect(t, "telekineticHold", { source: actor, ends, data: { tk: true } }); battle.log(`${t.name} is lifted ${top} ft into the air.`, { actor: t }); }
+    } else if (choice === "move") {
+      const valid = (x, y) => G().distanceFt(t, { x, y, size: t.size }) > 30 ? "More than 30 ft from it"
+        : inRange(battle, actor, { x, y, z: t.z || 0, size: t.size }, 60) !== true ? "Out of the spell's range"
+        : !battle.canStandAt(t, x, y, t.z || 0) ? "It doesn't fit there" : true;
+      const p = await battle.pickSquare(actor, { title: "Telekinesis", text: `Where does ${t.name} go (up to 30 ft)?`, valid, ai: () => null });
+      if (p) { const before = { x: t.x, y: t.y, z: t.z, size: t.size }; t.x = p.x; t.y = p.y; battle.log(`${t.name} is hauled through the air.`, { actor: t }); await battle.afterStep(t, before); }
+    }
+    if (t.z > 0) battle.addEffect(t, "telekineticHold", { source: actor, ends, data: { tk: true } });
+    battle.addEffect(t, "restrained", { source: actor, ends, data: { tk: true } });
+    battle.changed();
+  }
+  function telekinesisAction(e) {
+    return {
+      id: "telekinesis-again", name: "Telekinesis: move a creature", cost: "action", tags: ["spell-rider"],
+      text: "Magic action: a Huge or smaller creature within 60 ft makes a Strength save, or you move it up to 30 ft (or lift it) and it's Restrained until the end of your next turn.",
+      target: { type: "creature", who: "any", range: 60 },
+      validTarget: (b, a, t, from) => t === a ? "Not yourself" : inRange(b, a, t, 60, from),
+      async run(battle, actor, sel) { await telekinesisMove(battle, actor, sel.targets[0], e.data.dc); },
+      estimate(battle, actor, sel) { return tkValue(battle, actor, sel.targets[0], e.data.dc); }
+    };
+  }
+  function tkValue(battle, actor, t, dc) {
+    if (!battle.hostile(actor, t) || R().sizeRank(t) > 4 || R().hasEffect(t, "restrained")) return 0;
+    const lift = R().canFly(t) ? 0 : avg(`${Math.min(3, Math.floor((battle.grid.maxZ(t.size) - (t.z || 0)) / 10))}d6`) || 0;
+    return battle.failChance(t, "str", dc) * (6 + lift);
+  }
+
+  async function storm(battle, actor, e) {
+    const z = battle.zones.find(x => x.id === e.data.zoneId);
+    if (!z) return;
+    e.data.round = (e.data.round || 1) + 1;
+    const under = battle.combatants.filter(t => !t.dead && !R().isRemoved(t) && battle.inZone(z, t));
+    const r = e.data.round, dc = e.data.dc;
+    if (r === 2) {
+      battle.log("Acid rain falls from the storm.", { actor });
+      const roll = D().roll("4d6");
+      for (const t of under) await battle.dealDamage(t, roll.total, "acid", { attacker: actor, detail: `Acid rain: ${roll.text}` });
+    } else if (r === 3) {
+
+      const targets = [...under].sort((a, b) => (battle.hostile(actor, b) ? 1 : 0) - (battle.hostile(actor, a) ? 1 : 0)).filter(t => battle.hostile(actor, t)).slice(0, 6);
+      battle.log(`Lightning lances down at ${targets.length ? targets.map(t => t.name).join(", ") : "the empty ground"}.`, { actor });
+      for (const t of targets) {
+        const roll = D().roll("10d6");
+        const s = await battle.savingThrow(t, "dex", dc, { label: "Storm of Vengeance", by: actor });
+        const amount = battle.saveDamage(t, roll.total, s.success, true, "dex");
+        if (amount > 0) await battle.dealDamage(t, amount, "lightning", { attacker: actor, detail: `Lightning bolt: ${roll.text}${amount !== roll.total ? " → halved" : ""}` });
+      }
+    } else if (r === 4) {
+      battle.log("Hailstones hammer down.", { actor });
+      const roll = D().roll("2d6");
+      for (const t of under) await battle.dealDamage(t, roll.total, "bludgeoning", { attacker: actor, detail: `Hail: ${roll.text}` });
+    } else if (r === 5) {
+      battle.log("Gusts and freezing rain lash the area: it's Difficult Terrain and Heavily Obscured, and no ranged weapon attack can be made in it.", { actor });
+      Object.assign(z, { slows: true, groundOnly: true, obscures: "heavy", blocksMissiles: true });
+      battle.changed();
+    }
+  }
+
+  function waveDir(from, cells) {
+    const cx = cells.reduce((s, k) => s + k.x, 0) / cells.length - from.x, cy = cells.reduce((s, k) => s + k.y, 0) / cells.length - from.y;
+    return Math.abs(cx) >= Math.abs(cy) ? { dx: Math.sign(cx) || 1, dy: 0 } : { dx: 0, dy: Math.sign(cy) || 1 };
+  }
+
+  function waveBand(battle, face, dir) {
+    const out = [], seen = new Set();
+    for (const k of face) for (let i = 0; i < 10; i++) {
+      const x = k.x + dir.dx * i, y = k.y + dir.dy * i, key = `${x},${y}`;
+      if (seen.has(key) || !battle.grid.inBounds(x, y) || battle.grid.isWall(x, y)) continue;
+      seen.add(key); out.push({ x, y });
+    }
+    return out;
+  }
+
+  const inWave = (battle, z, height) => battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && !c.template?.illusory && R().sizeRank(c) <= 4 && (c.z || 0) < height && z.cells.some(k => battle.covers(c, k.x, k.y)));
+  async function rollWave(battle, actor, e) {
+    const z = battle.zones.find(x => x.id === e.data.zoneId);
+    if (!z) return;
+    const { dir, height, dc } = e.data;
+    const carried = inWave(battle, z, height);
+    z.cells = z.cells.map(k => ({ x: k.x + dir.dx * 10, y: k.y + dir.dy * 10 })).filter(k => battle.grid.inBounds(k.x, k.y) && !battle.grid.isWall(k.x, k.y));
+
+    carried.sort((a, b) => (b.x * dir.dx + b.y * dir.dy) - (a.x * dir.dx + a.y * dir.dy));
+    for (const c of carried) {
+      let steps = 0;
+      while (steps < 10 && battle.canStandAt(c, c.x + dir.dx, c.y + dir.dy)) { c.x += dir.dx; c.y += dir.dy; steps++; }
+      if (steps) battle.log(`The wave carries ${c.name} ${steps * 5} ft.`, { actor: c });
+    }
+    battle.log(`The tsunami rolls 50 ft on (${height} ft high).`, { actor });
+    if (!z.cells.length) { battle.endConcentration(actor, "the wave has left the battlefield"); return; }
+    const roll = D().roll(`${e.data.dice}d10`);
+    for (const t of new Set([...carried.filter(c => z.cells.some(k => battle.covers(c, k.x, k.y))), ...inWave(battle, z, height)])) {
+      const s = await battle.savingThrow(t, "str", dc, { label: "Tsunami", by: actor });
+      if (!s.success) await battle.dealDamage(t, roll.total, "bludgeoning", { attacker: actor, detail: `Tsunami: ${roll.text}` });
+    }
+    battle.changed();
+  }
+
+  const LAYERS = [
+    { colour: "Red", type: "fire" }, { colour: "Orange", type: "acid" }, { colour: "Yellow", type: "lightning" },
+    { colour: "Green", type: "poison" }, { colour: "Blue", type: "cold" },
+    { colour: "Indigo", effect: "restrained", ends: "con" }, { colour: "Violet", effect: "blinded", ends: "wis" }
+  ];
+  async function throughPrism(battle, owner, t, dc) {
+    battle.log(`${t.name} passes through the Prismatic Wall.`, { actor: t });
+    for (const L of LAYERS) {
+      if (t.dead) return;
+      const s = await battle.savingThrow(t, "dex", dc, { label: `Prismatic Wall (${L.colour})`, by: owner });
+      if (L.type) {
+        const roll = D().roll("12d6");
+        const amount = battle.saveDamage(t, roll.total, s.success, true, "dex");
+        if (amount > 0) await battle.dealDamage(t, amount, L.type, { attacker: owner, detail: `${L.colour} layer: ${roll.text}${amount !== roll.total ? " → halved" : ""}` });
+      } else if (!s.success && !R().hasEffect(t, L.effect)) {
+        battle.addEffect(t, L.effect, { source: owner, data: { saveEnds: { ability: L.ends, dc } } });
+      }
+    }
+  }
+
+  const STRAIGHT = n => ({ id: "line", kind: "line", name: `Straight, up to ${n * 5} ft`, squares: n });
+
+  const list = [
+    {
+      ...base({ name: "Silence", level: 2, concentration: true, text: "Concentration. For 10 minutes no sound can be made in or pass through a 20-foot-radius sphere within 120 ft. Creatures inside can't cast spells with a Verbal component (Counterspell included), and they're immune to Thunder damage. (Being Deafened inside isn't tracked.)" }),
+      ...areaMethods({ shape: "sphere", radius: 20, range: 120 }),
+      tags: ["spell", "concentration", "zone"],
+      summary: () => "20-ft sphere: no spells with Verbal components",
+      async run(battle, actor, sel) {
+        battle.startConcentration(actor, "Silence", []);
+        battle.addZone({ owner: actor, name: "Silence", x: sel.point.x, y: sel.point.y, radius: 20, concentration: true, affectsAll: true, enter: false, endTurn: false, silence: true });
+        battle.log(`${actor.name} casts Silence. Sound dies away.`, { actor });
+      },
+
+      estimate(battle, actor, sel) {
+        if (actor.concentration) return 0;
+        const hit = this.affected(battle, actor, sel);
+        if (hit.includes(actor)) return 0;
+        return sideValue(battle, actor, casters(battle, hit), () => 7);
+      }
+    },
+    {
+      ...base({ name: "Feather Fall", level: 1, cost: "reaction", text: "Reaction when you or a creature within 60 ft falls: up to five falling creatures within 60 ft descend slowly for 1 minute and take no damage from the fall." }),
+      tags: ["spell", "reaction"],
+      trigger: "creatureFalls",
+      target: { type: "none" },
+      summary: () => "Reaction · falling creatures land unharmed",
+      relevant: (b, c, info) => !b.hostile(c, info.creature) && b.distance(c, info.creature) <= 60 && !R().hasEffect(info.creature, "featherFalling"),
+      prompt: (b, c, info) => `${info.creature.name} is falling ${info.feet} ft. Cast Feather Fall?`,
+      aiWants: (b, c, info) => info.feet >= 30 || info.creature.hp <= Math.floor(info.feet / 10) * 6,
+      async react(battle, c, info) {
+        battle.log(`${c.name} casts Feather Fall.`, { actor: c });
+        const who = info.falling.filter((t, i, all) => all.indexOf(t) === i && !battle.hostile(c, t) && battle.distance(c, t) <= 60).slice(0, 5);
+        for (const t of who) battle.addEffect(t, "featherFalling", { source: c });
+      },
+      async run() {}
+    },
+    buffSpell({
+      name: "Spider Climb", level: 2, range: 5, effect: "spiderClimb", concentration: true, count: slot => slot - 1, value: 1,
+      aiWhen: () => false,
+      summary: "Climb walls and ceilings at normal Speed",
+      text: "Concentration. Up to 1 hour, a willing creature you touch can move up, down and across walls and upside down along ceilings at its normal Speed, with its hands free. One more creature per slot level above 2. (Use the height buttons to climb; it stays where it is on a wall or the ceiling.)"
+    }),
+    {
+      ...base({ name: "Antilife Shell", level: 5, concentration: true, text: "Concentration. A 10-foot emanation surrounds you for 1 hour. Creatures other than Undead and Constructs can't pass through it or reach through it with a melee attack (Reach weapons, ranged attacks and spells still work). If you move so that one of them would have to pass through it, the spell ends." }),
+      tags: ["spell", "concentration"],
+      target: { type: "self" },
+      summary: () => "10-ft barrier against the living",
+      async run(battle, actor) {
+        battle.startConcentration(actor, "Antilife Shell", []);
+        const blocked = c => c !== actor && !exempt(c);
+        battle.addZone({
+          owner: actor, follow: true, radius: 10, name: "Antilife Shell", concentration: true, affectsAll: true, enter: false, endTurn: false,
+          blocksEntry: blocked, blocksExit: blocked,
+          blocksAttack(b, attacker, target, opts) {
+            if (opts.mode !== "melee" || !blocked(attacker) || (opts.source?.weapon?.reach || 5) > 5) return false;
+            return b.inZone(this, attacker) !== b.inZone(this, target);
+          },
+          async ownerStep(b, zone, before) {
+            const crossed = b.combatants.find(o => !o.dead && blocked(o) && (b.distance(before, o) <= zone.radius) !== b.inZone(zone, o));
+            if (crossed) b.endConcentration(actor, `the shell pressed against ${crossed.name}`);
+          }
+        });
+        battle.log(`${actor.name} casts Antilife Shell.`, { actor });
+      },
+
+      estimate(battle, actor) {
+        if (actor.concentration) return 0;
+        const brutes = battle.enemiesOf(actor).filter(e => R().isActive(e) && !exempt(e) && battle.distance(actor, e) <= 30 && battle.distance(actor, e) > 10
+          && !e.actions.some(a => a.weapon && (a.weapon.range || (a.weapon.reach || 5) > 5)) && !casters(battle, [e]).length);
+        return brutes.length * 5;
+      }
+    },
+    {
+      ...base({ name: "Globe of Invulnerability", level: 6, concentration: true, text: "Concentration. An immobile 10-foot emanation shimmers around you for 1 minute. Spells of level 5 or lower cast from outside it can't affect anything inside it (no damage, no harmful effects), even if cast with a higher slot. Spells cast inside it work normally. +1 spell level it stops per slot level above 6." }),
+      tags: ["spell", "concentration"],
+      target: { type: "self" },
+      summary: () => "Spells of level 5 or lower can't get in",
+      async run(battle, actor, sel) {
+        const slot = sel.slotLevel || 6;
+        battle.startConcentration(actor, "Globe of Invulnerability", []);
+        battle.addZone({ owner: actor, x: actor.x, y: actor.y, z: actor.z || 0, radius: 10, name: "Globe of Invulnerability", concentration: true, affectsAll: true, enter: false, endTurn: false, globe: slot - 1 });
+        battle.log(`${actor.name} casts Globe of Invulnerability.`, { actor });
+      },
+      estimate(battle, actor) {
+        if (actor.concentration) return 0;
+        return casters(battle, battle.enemiesOf(actor)).length * 6;
+      }
+    },
+    {
+      ...base({ name: "Plant Growth", level: 3, text: "Overgrowth: plants in a 100-foot radius within 150 ft become thick and tangled. Moving through the area costs 4 feet for every foot moved, until the plants are cut back (the rest of the fight). (Leaving parts of the area untouched isn't offered; the 8-hour Enrichment option has no arena effect.)" }),
+      ...areaMethods({ shape: "sphere", radius: 100, range: 150 }),
+      tags: ["spell", "zone"],
+      summary: () => "100-ft radius of overgrowth: ×4 movement cost",
+      async run(battle, actor, sel) {
+        battle.addZone({ owner: actor, name: "Plant Growth", x: sel.point.x, y: sel.point.y, radius: 100, affectsAll: true, enter: false, endTurn: false, slows: 4, groundOnly: true });
+        battle.log(`${actor.name} casts Plant Growth. Thick brush springs up.`, { actor });
+      },
+
+      estimate(battle, actor, sel) {
+        const melee = c => !R().canFly(c) && !c.actions.some(a => a.weapon?.range) && !casters(battle, [c]).length;
+        const hit = this.affected(battle, actor, sel).filter(t => R().isActive(t) && melee(t));
+        if (hit.includes(actor)) return 0;
+        return sideValue(battle, actor, hit.filter(t => battle.enemiesOf(t).every(o => battle.distance(o, t) > 15)), () => 4);
+      }
+    },
+    {
+      ...base({ name: "Reverse Gravity", level: 7, concentration: true, text: "Concentration. Gravity reverses in a 50-foot-radius, 100-foot-high cylinder within 100 ft. Creatures in it that aren't anchored fall upward to the top (taking falling damage if they hit a ceiling) and float there; one next to a wall can make a Dexterity save to grab hold. When the spell ends, they fall. (Creatures that can fly keep their height; creatures entering the area later aren't affected.)" }),
+      ...areaMethods({ shape: "sphere", radius: 50, range: 100 }),
+      tags: ["spell", "concentration", "zone"],
+      summary(actor) { return `DC ${this.casting(actor).dc} DEX · everyone falls up`; },
+      affected(battle, actor, sel) {
+        return battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && (c.z || 0) <= 100 && battle.distance({ ...sel.point, z: 0, size: 1 }, { x: c.x, y: c.y, z: 0, size: c.size }) <= 50);
+      },
+      async run(battle, actor, sel) {
+        const dc = this.casting(actor).dc, links = [];
+        battle.startConcentration(actor, "Reverse Gravity", []);
+        battle.log(`${actor.name} casts Reverse Gravity.`, { actor });
+        for (const t of this.affected(battle, actor, sel)) {
+          if (R().canFly(t)) continue;
+          if (battle.clingsAt(t, { x: t.x, y: t.y, z: 1 })) {
+            const s = await battle.savingThrow(t, "dex", dc, { label: "Reverse Gravity", by: actor });
+            if (s.success) { battle.log(`${t.name} grabs hold of the wall.`, { actor: t }); continue; }
+          }
+          const top = Math.min(100, battle.grid.maxZ(t.size)), rise = top - (t.z || 0);
+          if (rise <= 0) continue;
+          t.z = top;
+          links.push({ target: t, effect: battle.addEffect(t, "reverseGravity", { source: actor }) });
+          battle.log(`${t.name} falls upward ${rise} ft.`, { actor: t });
+
+          const dice = Math.min(20, Math.floor(rise / 10));
+          if (battle.grid.ceiling != null && dice > 0 && !R().hookSources(t).some(({ owner }) => owner.safeFall)) {
+            const r = D().roll(`${dice}d6`);
+            await battle.dealDamage(t, r.total, "bludgeoning", { source: { name: "Falling" }, detail: `Falling ${rise} ft into the ceiling: ${r.text}` });
+          }
+        }
+        if (actor.concentration) actor.concentration.links.push(...links.filter(l => l.effect));
+        battle.addZone({ owner: actor, name: "Reverse Gravity", x: sel.point.x, y: sel.point.y, radius: 50, concentration: true, affectsAll: true, enter: false, endTurn: false });
+        battle.changed();
+      },
+
+      estimate(battle, actor, sel) {
+        if (actor.concentration) return 0;
+        const top = Math.min(100, battle.grid.maxZ(1));
+        const hit = this.affected(battle, actor, sel).filter(t => R().isActive(t) && !R().canFly(t));
+        if (hit.includes(actor)) return 0;
+        return sideValue(battle, actor, hit, () => avg(`${Math.max(1, Math.floor(top / 10))}d6`) + 6);
+      }
+    },
+    {
+      ...base({ name: "Telekinesis", level: 5, concentration: true, text: "Concentration. For up to 10 minutes, as a Magic action (including when you cast it) you move a Huge or smaller creature within 60 ft: it makes a Strength save, or you move it up to 30 ft (you can lift it into the air) and it's Restrained until the end of your next turn. A lifted creature falls when that ends, unless you hold it again. (Moving objects isn't simulated.)" }),
+      tags: ["spell", "concentration"],
+      target: { type: "creature", who: "any", range: 60 },
+      validTarget: (b, a, t, from) => t === a ? "Not yourself" : inRange(b, a, t, 60, from),
+      summary(actor) { return `DC ${this.casting(actor).dc} STR · move or lift 30 ft`; },
+      async run(battle, actor, sel) {
+        const dc = this.casting(actor).dc;
+        const e = battle.addEffect(actor, "telekinesis", { source: actor, data: { dc } });
+        battle.startConcentration(actor, "Telekinesis", [{ target: actor, effect: e }]);
+        battle.log(`${actor.name} casts Telekinesis.`, { actor });
+        await telekinesisMove(battle, actor, sel.targets[0], dc);
+      },
+      estimate(battle, actor, sel) { return actor.concentration ? 0 : tkValue(battle, actor, sel.targets[0], this.casting(actor).dc) * 2; }
+    },
+    {
+      ...base({ name: "Earthquake", level: 8, concentration: true, text: "Concentration. The ground shakes in a 100-foot radius within 500 ft for 1 minute; it's Difficult Terrain. When you cast it and at the end of each of your turns, each creature on the ground there makes a Dexterity save; on a failure it falls Prone and its Concentration is broken. (Fissures and collapsing structures aren't simulated.)" }),
+      ...areaMethods({ shape: "sphere", radius: 100, range: 500 }),
+      tags: ["spell", "concentration", "zone"],
+      summary(actor) { return `DC ${this.casting(actor).dc} DEX · Prone, lose Concentration`; },
+      async run(battle, actor, sel) {
+        const dc = this.casting(actor).dc;
+        battle.log(`${actor.name} casts Earthquake.`, { actor });
+        const e = battle.addEffect(actor, "earthquake", { source: actor, data: { dc } });
+        battle.startConcentration(actor, "Earthquake", [{ target: actor, effect: e }]);
+        const zone = battle.addZone({ owner: actor, name: "Earthquake", x: sel.point.x, y: sel.point.y, radius: 100, concentration: true, affectsAll: true, enter: false, endTurn: false, slows: true, groundOnly: true });
+        e.data.zoneId = zone.id;
+        await shake(battle, actor, zone, dc);
+      },
+      estimate(battle, actor, sel) {
+        if (actor.concentration) return 0;
+        const dc = this.casting(actor).dc;
+        const hit = this.affected(battle, actor, sel).filter(t => R().isActive(t) && !(t.z > 0));
+        if (hit.includes(actor)) return 0;
+        return sideValue(battle, actor, hit, t => battle.failChance(t, "dex", dc) * (4 + (t.concentration ? 10 : 0))) * 2;
+      }
+    },
+    {
+      ...base({ name: "Time Stop", level: 9, text: "You briefly stop time for everyone but yourself: you take 1d4 + 1 turns in a row, while nobody else can act or react. It ends early if anything you do (or an effect you create) affects another creature." }),
+      tags: ["spell"],
+      target: { type: "self" },
+      summary: () => "Take 1d4 + 1 turns in a row",
+      async run(battle, actor) {
+        const n = D().roll("1d4").total + 1;
+        battle.log(`${actor.name} casts Time Stop: ${n} turns in a row.`, { actor });
+        battle.startTimeStop(actor, n);
+      },
+
+      estimate(battle, actor) {
+        const left = Object.entries(actor.spellcasting?.slots || {}).filter(([l]) => Number(l) >= 3).reduce((n, [, s]) => n + s.left, 0);
+        return left >= 3 ? 20 : 0;
+      }
+    },
+    {
+      ...base({ name: "Prismatic Wall", level: 9, text: "A shimmering wall of seven colours appears within 60 ft for 10 minutes: up to 90 ft long, or a globe 30 ft across. It blocks sight and stops ranged weapon attacks. If it would pass through a creature's space, the spell fails. When it appears, each enemy within 20 ft makes a Constitution save or is Blinded for 1 minute. An enemy passing through it makes a Dexterity save for each layer: Red 12d6 Fire, Orange 12d6 Acid, Yellow 12d6 Lightning, Green 12d6 Poison, Blue 12d6 Cold (half on a success each), Indigo Restrained (Constitution save at the end of each turn ends it), Violet Blinded (Wisdom save at the end of each turn ends it). You and your allies pass through safely. (Petrification, banishment and destroying the layers one by one aren't simulated.)" }),
+      ...Arena.Walls.wallArea({ range: 60, auto: 18, shapes: [STRAIGHT(18), { id: "globe", kind: "ring", name: "Globe, 30 ft across", radius: 15 }] }),
+      tags: ["spell", "zone"],
+      summary(actor) { return `DC ${this.casting(actor).dc} · seven-layer wall`; },
+      async run(battle, actor, sel) {
+        const dc = this.casting(actor).dc;
+        const cells = Arena.Walls.placedCells(battle, actor, this, sel);
+        const inWay = battle.combatants.find(c => !c.dead && cells.some(k => battle.covers(c, k.x, k.y)));
+        if (inWay) { battle.log(`${actor.name}'s Prismatic Wall would pass through ${inWay.name}'s space, and the spell fails.`, { actor }); return; }
+        battle.log(`${actor.name} casts Prismatic Wall.`, { actor });
+        battle.addZone({
+          owner: actor, name: "Prismatic Wall", cells, affectsAll: true, enter: true, endTurn: false, obscures: "heavy", blocksMissiles: true,
+          async onHit(b, t, zone) { if (b.hostile(actor, t)) await throughPrism(b, actor, t, dc); }
+        });
+        for (const t of battle.combatants.filter(c => !c.dead && battle.hostile(actor, c) && cells.some(k => G().distanceFt(c, { x: k.x, y: k.y, size: 1 }) <= 20))) {
+          if (R().hasEffect(t, "blinded") || !cells.some(k => G().lineOfSight(battle.grid, t, { x: k.x, y: k.y, z: 0, size: 1 }))) continue;
+          const s = await battle.savingThrow(t, "con", dc, { label: "Prismatic Wall", by: actor });
+          if (!s.success) battle.addEffect(t, "blinded", { source: actor });
+        }
+      },
+
+      estimate(battle, actor, sel, from = actor) {
+        const cells = Arena.Walls.placedCells(battle, actor, this, sel, from);
+        if (battle.combatants.some(c => !c.dead && cells.some(k => battle.covers(c, k.x, k.y)))) return 0;
+        const dc = this.casting(actor).dc;
+        const near = battle.enemiesOf(actor).filter(e => R().isActive(e) && cells.some(k => G().distanceFt(e, { x: k.x, y: k.y, size: 1 }) <= 20));
+        return near.reduce((s, e) => s + battle.failChance(e, "con", dc) * 12, 0);
+      }
+    }
+,
+    {
+      ...base({ name: "Etherealness", level: 7, text: "You step into the border regions of the Ethereal Plane for up to 8 hours. Creatures on the battlefield can't see, target or affect you, and you can't affect them; you move through creatures. You return (free, on your turn) where you are, shunted to the nearest free space if it's occupied (2 Force damage per foot moved). (Taking others along with a higher slot and moving through walls aren't simulated.)" }),
+      tags: ["spell"],
+      target: { type: "self" },
+      summary: () => "Vanish to the Ethereal Plane",
+      async run(battle, actor) {
+        battle.addEffect(actor, "etherealPlane", { source: actor });
+        battle.log(`${actor.name} casts Etherealness and fades from sight.`, { actor });
+      },
+      estimate: () => 0
+    },
+    {
+      ...base({ name: "Antimagic Field", level: 8, concentration: true, text: "Concentration. A 10-foot emanation of antimagic surrounds you for up to 1 hour. No spells can be cast inside it (yours included), and spells cast from anywhere deal no damage to and put no harmful effects on creatures inside. (Suppressing spells and magic items already in effect, and summoned creatures winking out, aren't simulated.)" }),
+      tags: ["spell", "concentration"],
+      target: { type: "self" },
+      summary: () => "10-ft field: no spells in or out",
+      async run(battle, actor) {
+        battle.startConcentration(actor, "Antimagic Field", []);
+        battle.addZone({ owner: actor, follow: true, radius: 10, name: "Antimagic Field", concentration: true, affectsAll: true, enter: false, endTurn: false, antimagic: true });
+        battle.log(`${actor.name} casts Antimagic Field.`, { actor });
+      },
+
+      estimate(battle, actor) {
+        if (actor.concentration || !actor.actions.some(a => a.weapon)) return 0;
+        return casters(battle, battle.enemiesOf(actor)).filter(e => battle.distance(actor, e) <= 30).length * 6;
+      }
+    },
+    {
+      ...base({ name: "Passwall", level: 5, text: "A passage 5 feet wide and up to 20 feet deep opens through a wall within 30 ft, for 1 hour (the rest of the fight). Click the wall square where it starts; it runs straight away from you." }),
+      tags: ["spell"],
+      target: { type: "point", range: 30 },
+      validPoint(battle, actor, p) {
+        if (!battle.grid.isWall(p.x, p.y)) return "Pick a wall square";
+        return G().distanceFt(actor, { x: p.x, y: p.y, size: 1 }) <= 30 ? true : "Out of range";
+      },
+      passage(battle, actor, p) {
+
+        const far = { x: p.x + (p.x - actor.x) * 20, y: p.y + (p.y - actor.y) * 20 };
+        const line = Arena.Walls.lineFrom(p, far, 4);
+        return line.filter(c => battle.grid.inBounds(c.x, c.y) && battle.grid.isWall(c.x, c.y));
+      },
+      summary: () => "A 20-ft tunnel through a wall",
+      async run(battle, actor, sel) {
+        const cells = this.passage(battle, actor, sel.point);
+        for (const c of cells) battle.grid.tiles[c.y * battle.grid.width + c.x] = "floor";
+        battle.changed();
+        battle.log(`${actor.name} casts Passwall: a passage opens ${cells.length * 5} ft into the wall.`, { actor });
+      },
+      estimate: () => 0
+    },
+    {
+      ...base({ name: "Storm of Vengeance", level: 9, concentration: true, text: "Concentration. A churning storm cloud spreads 300 feet from a point you can see. Each creature under it makes a Constitution save, taking 2d6 Thunder damage and being Deafened on a failure. At the start of each of your later turns: acid rain (4d6 Acid to everyone under it), then six bolts of lightning at creatures of your choice (Dexterity save, 10d6 Lightning, half on a success; enemies are picked), then hail (2d6 Bludgeoning), and from then on gusts and freezing rain: Difficult Terrain, Heavily Obscured, and no ranged weapon attacks." }),
+      ...areaMethods({ shape: "sphere", radius: 300, range: 1000 }),
+      tags: ["spell", "concentration", "zone"],
+      summary(actor) { return `DC ${this.casting(actor).dc} CON · a storm over everything`; },
+      affected(battle, actor, sel) {
+        return battle.combatants.filter(t => !t.dead && !R().isRemoved(t) && battle.distance({ ...sel.point, z: 0, size: 1 }, { x: t.x, y: t.y, z: 0, size: t.size }) <= 300);
+      },
+      async run(battle, actor, sel) {
+        const dc = this.casting(actor).dc;
+        battle.log(`${actor.name} casts Storm of Vengeance. Thunder booms from a churning cloud.`, { actor });
+        const e = battle.addEffect(actor, "stormOfVengeance", { source: actor, data: { dc, round: 1 } });
+        battle.startConcentration(actor, "Storm of Vengeance", [{ target: actor, effect: e }]);
+        const zone = battle.addZone({ owner: actor, name: "Storm of Vengeance", x: sel.point.x, y: sel.point.y, radius: 300, concentration: true, affectsAll: true, enter: false, endTurn: false });
+        e.data.zoneId = zone.id;
+        const roll = D().roll("2d6");
+        for (const t of this.affected(battle, actor, sel)) {
+          const s = await battle.savingThrow(t, "con", dc, { label: "Storm of Vengeance", by: actor });
+          if (s.success) continue;
+          await battle.dealDamage(t, roll.total, "thunder", { attacker: actor, detail: `Thunder: ${roll.text}` });
+          if (!t.dead) battle.addEffect(t, "deafened", { source: actor });
+        }
+      },
+      estimate(battle, actor, sel) {
+        if (actor.concentration) return 0;
+        const hit = this.affected(battle, actor, sel).filter(t => R().isActive(t));
+        return sideValue(battle, actor, hit, () => 28);
+      }
+    },
+    {
+      ...base({ name: "Tsunami", level: 8, concentration: true, text: "Concentration, up to 6 rounds. A wall of water up to 300 ft long, 300 ft high and 50 ft thick rises where you choose (you place its near face; it's 50 ft deep, away from you). Each creature in it makes a Strength save: 6d10 Bludgeoning damage, half on a success. At the start of each of your turns the wall rolls 50 ft farther from you, carrying the creatures in it, and each Huge or smaller creature in it makes a Strength save or takes 5d10 Bludgeoning damage; after each such turn it's 50 ft lower and its damage drops by 1d10, and at 0 ft it's gone. A creature in the wall has to pass a Strength (Athletics) check against your spell save DC at the start of its turn to move at all. Creatures above its top are untouched." }),
+      ...Arena.Walls.wallArea({ range: 5280, auto: 60, shapes: [STRAIGHT(60), { id: "path", kind: "path", name: "Any shape, up to 300 ft", squares: 60 }] }),
+      tags: ["spell", "concentration", "zone"],
+      summary(actor) { return `DC ${this.casting(actor).dc} STR · 6d10, then rolls on`; },
+      affected(battle, actor, sel, from = actor) {
+        const face = Arena.Walls.placedCells(battle, actor, this, sel, from);
+        if (!face.length) return [];
+        const z = { cells: waveBand(battle, face, waveDir(from, face)) };
+        return battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && !c.template?.illusory && z.cells.some(k => battle.covers(c, k.x, k.y)));
+      },
+      async run(battle, actor, sel) {
+        battle.endConcentration(actor, "switching to Tsunami");
+        const dc = this.casting(actor).dc;
+        const face = Arena.Walls.placedCells(battle, actor, this, sel);
+        const dir = waveDir(actor, face);
+        const cells = waveBand(battle, face, dir);
+        battle.log(`${actor.name} casts Tsunami: a wall of water rises.`, { actor });
+        const roll = D().roll("6d10");
+        for (const t of this.affected(battle, actor, sel)) {
+          const s = await battle.savingThrow(t, "str", dc, { label: "Tsunami", by: actor });
+          const amount = battle.saveDamage(t, roll.total, s.success, true, "str");
+          if (amount > 0) await battle.dealDamage(t, amount, "bludgeoning", { attacker: actor, source: this, detail: `Tsunami: ${roll.text}${amount !== roll.total ? " → halved" : ""}` });
+        }
+        const e = battle.addEffect(actor, "tsunami", { source: actor, data: { dc, dir, height: 300, dice: 5, armed: false } });
+        const zone = battle.addZone({
+          owner: actor, name: "Tsunami", cells, concentration: true, affectsAll: true, enter: false, endTurn: false, startTurn: true,
+
+          async onHit(b, t) {
+            if ((t.z || 0) >= (e.data.height || 0) || R().sizeRank(t) > 4 || t.template?.illusory) return;
+            const r = await b.abilityCheck(t, "str", dc, { skill: "athletics", label: "Swim in the tsunami" });
+            if (!r.success) b.addEffect(t, "tsunamiHeld", { source: actor, ends: { id: t.id, at: "end" } });
+          }
+        });
+        e.data.zoneId = zone.id;
+        battle.startConcentration(actor, "Tsunami", [{ target: actor, effect: e }]);
+      },
+      estimate(battle, actor, sel, from = actor) {
+        if (actor.concentration) return 0;
+        const dc = this.casting(actor).dc;
+        return sideValue(battle, actor, this.affected(battle, actor, sel, from).filter(t => R().isActive(t)), t => 33 * (0.5 + battle.failChance(t, "str", dc) / 2) + 15 * battle.failChance(t, "str", dc));
+      }
+    }
+  ];
+  Arena.Spells.add(list);
+})();

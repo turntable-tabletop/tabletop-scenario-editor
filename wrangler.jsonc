@@ -1,0 +1,8 @@
+// Cloudflare Workers config for the public SRD-only build: plain static files, no server code.
+{
+  "name": "tabletop-scenario-editor",
+  "compatibility_date": "2025-11-01",
+  "assets": {
+    "directory": "."
+  }
+}

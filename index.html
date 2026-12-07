@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tabletop Scenario Editor</title>
+<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="css/arena.css">
+<script>try { const t = localStorage.getItem("arena-theme"); if (t) document.documentElement.dataset.theme = t; } catch (e) {}</script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-name">Tabletop Scenario Editor</span>
+    <nav class="views" role="tablist" aria-label="Screens">
+      <button type="button" role="tab" data-view="arena" aria-selected="true">Arena</button>
+      <button type="button" role="tab" data-view="builder" aria-selected="false">Characters</button>
+      <button type="button" role="tab" data-view="settings" aria-selected="false" class="view-gear" aria-label="Settings" title="Settings">⚙</button>
+    </nav>
+    <span class="brand-sub" id="phaseLabel">Setup</span>
+    <button type="button" class="theme-btn" id="themeBtn" aria-label="Switch to dark mode" title="Switch to dark mode">☾</button>
+  </div>
+  <div class="topbar-controls" id="arenaControls">
+    <div class="speed" role="group" aria-label="Speed of computer-controlled turns">
+      <span>AI speed</span>
+      <button type="button" data-speed="0.5">Slow</button>
+      <button type="button" data-speed="1" aria-pressed="true">Normal</button>
+      <button type="button" data-speed="3">Fast</button>
+      <button type="button" data-speed="0">Instant</button>
+    </div>
+    <button type="button" class="btn" id="resetBtn" hidden>Back to setup</button>
+    <button type="button" class="btn primary" id="startBtn">Start battle</button>
+  </div>
+</header>
+
+<div class="builder" id="builderView" hidden>
+  <aside class="panel left" id="builderList" aria-label="Characters"></aside>
+  <main class="builder-main"><div class="builder-form" id="builderForm"></div></main>
+  <aside class="panel right" id="builderSheet" aria-label="Character sheet"></aside>
+
+  <button type="button" class="msheet-open" id="builderSheetBtn" aria-controls="builderSheet" aria-expanded="false">Character sheet</button>
+</div>
+
+<div class="settings-view" id="settingsView" hidden><div class="settings-page" id="settingsPage"></div></div>
+
+<div class="layout" id="arenaView">
+  <aside class="panel left" id="leftPanel" aria-label="Turn controls"></aside>
+
+  <main class="center">
+    <div class="initiative" id="initiative" aria-label="Initiative order"></div>
+    <div class="board-wrap" id="boardWrap">
+      <div class="board-scroll" id="boardScroll"><div class="board" id="board"></div></div>
+      <div class="zoom" role="group" aria-label="Zoom">
+        <button type="button" data-zoom="out" aria-label="Zoom out" title="Zoom out (Ctrl + wheel)">−</button>
+        <button type="button" data-zoom="fit" title="Fit the map to the window">Fit</button>
+        <button type="button" data-zoom="in" aria-label="Zoom in" title="Zoom in (Ctrl + wheel)">+</button>
+        <button type="button" id="logShow" class="log-show" title="Show the battle log (L)" hidden>Log</button>
+      </div>
+
+      <section class="logdock" id="logDock" hidden>
+        <div class="logdock-bar">
+          <button type="button" class="logdock-head" id="logToggle" aria-expanded="false" aria-controls="logPane">
+            <span>Battle log</span><span class="logdock-arrow" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="logdock-hide" id="logHide" aria-label="Hide the battle log" title="Hide the battle log (L)">×</button>
+        </div>
+        <div class="logdock-body" id="logPane"><ol class="log" id="log"></ol></div>
+      </section>
+      <div class="banner" id="banner" hidden></div>
+    </div>
+    <div class="hint" id="hint" aria-live="polite"></div>
+  </main>
+
+  <div class="msheet-bar" id="msheetBar">
+    <button type="button" class="msheet-handle" id="msheetHandle" aria-label="Resize the panel" title="Drag, or tap to change the panel's height"><span aria-hidden="true"></span></button>
+    <div class="msheet-tabs" role="tablist" aria-label="Panels">
+      <button type="button" role="tab" data-msheet="left" aria-selected="true" id="msheetLeftTab">Turn</button>
+      <button type="button" role="tab" data-msheet="right" aria-selected="false">Encounter</button>
+    </div>
+  </div>
+
+  <aside class="panel right" aria-label="Encounter and details">
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="encounter" aria-selected="true">Encounter</button>
+      <button type="button" role="tab" data-tab="details" aria-selected="false">Details</button>
+    </div>
+    <div class="tab-body" id="encounterPane"></div>
+    <div class="tab-body" id="detailsPane" hidden></div>
+  </aside>
+</div>
+
+<div class="tooltip" id="tooltip" hidden></div>
+<div class="modal-backdrop" id="modal" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <h2 id="modalTitle"></h2>
+    <p id="modalText"></p>
+    <div class="modal-actions" id="modalActions"></div>
+  </div>
+</div>
+
+<script src="js/load.js"></script>
+
+<script src="js/ui/settings.js"></script>
+<script src="js/ui/tileart.js"></script>
+<script src="js/ui/mapimage.js"></script>
+<script src="js/ui/mapauto.js"></script>
+<script src="js/ui/encounters.js"></script>
+<script src="js/ui/board.js"></script>
+<script src="js/ui/panels.js"></script>
+<script src="js/ui/builder-ui.js"></script>
+<script src="js/ui/app.js"></script>
+<script src="js/ui/mobile.js"></script>
+</body>
+</html>
