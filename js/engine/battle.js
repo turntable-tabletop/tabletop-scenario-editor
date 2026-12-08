@@ -816,7 +816,10 @@
       switch (this.costOf(actor, action, opts)) {
 
         case "action": if (t.actionsLeft < 1 && !(action.tags?.includes("spell") && !opts.metamagicAsked && (Arena.Metamagic?.canQuicken?.(this, actor, action) || Arena.MindCrystal?.canQuicken(this, actor, action)))) return "No action left"; break;
-        case "bonus": if (t.bonusLeft < 1) return "No bonus action left"; break;
+        case "bonus":
+          if (t.bonusLeft < 1) return "No bonus action left";
+          if (R().effectDefs(actor).some(x => x.def.noBonusActions)) return "Can't take Bonus Actions right now";
+          break;
         case "attack":
           if (t.attacksLeft < 1 && t.actionsLeft < 1) return "No attacks left";
 
@@ -1980,6 +1983,12 @@
       if (target.shape?.tempHpForm && target.tempHp <= 0) Arena.Transform?.revert(this, target);
 
       if (dmg > 0) for (const e of target.effects.filter(e => Arena.Effects.def(e.key).endsOnDamage && !(source?.keepsCharm && attacker && e.sourceId === attacker.id))) this.removeEffect(target, e);
+
+      if (dmg > 0) for (const o of this.combatants) {
+        if (o === target || o.dead || o.team !== target.team) continue;
+        const ends = o.effects.filter(e => Arena.Effects.def(e.key).endsOnAllyDamaged);
+        if (ends.length && Arena.Vision.canSee(this, o, target)) for (const e of ends) { this.removeEffect(o, e); this.log(`${o.name} sees ${target.name} hurt and snaps out of its calm.`, { actor: o }); }
+      }
       if (dmg > 0) target.tookDamageThisRound = this.round;
       if (dmg > 0) (target._damageTypes = target._damageTypes || new Set()).add(type);
 

@@ -98,7 +98,7 @@
     await battle.moveAlong(c, map.pathTo(spot.x, spot.y, spot.z));
     return true;
   }
-  const DIRS = [[0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1]];
+  const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 
   Arena.Effects.add({
     polymorphed: {
@@ -127,13 +127,13 @@
       }
     },
     confused: {
-      name: "Confused", tone: "bad", noReactions: true,
-      text: "Can't take reactions. At the start of each turn it rolls a d10: 1 wanders off, 2–6 does nothing, 7–8 attacks a random creature within reach, 9–10 acts normally. It repeats the Wisdom save at the end of each turn.",
+      name: "Confused", tone: "bad", noReactions: true, noBonusActions: true,
+      text: "Can't take Bonus Actions or Reactions. At the start of each turn it rolls a d10: 1 wanders off (north, east, south or west), 2–6 does nothing, 7–8 attacks a random creature within reach, 9–10 acts normally. It repeats the Wisdom save at the end of each turn.",
       async overrideTurn(battle, c) {
         const d = D().die(10);
         if (d >= 9) { battle.log(`${c.name} shakes off its confusion this turn (d10: ${d}).`, { actor: c }); return false; }
         if (d === 1) {
-          const [dx, dy] = DIRS[D().die(8) - 1];
+          const [dx, dy] = DIRS[D().die(4) - 1];
           battle.log(`${c.name} wanders off in confusion (d10: 1).`, { actor: c });
           await moveInDirection(battle, c, dx, dy);
           return true;
@@ -150,8 +150,12 @@
       }
     },
     suggested: {
-      name: "Suggestion", tone: "bad", condition: true, conditionKey: "charmed", endsOnDamage: true,
-      text: "Charmed and following a suggestion to leave the fight: it moves away from the caster each turn. Ends if it takes damage.",
+      name: "Suggestion", tone: "bad", condition: true, conditionKey: "charmed",
+      text: "Charmed and following a suggestion to leave the fight: it moves away from the caster each turn. Ends if the caster or the caster's allies damage it.",
+      onDamaged(battle, c, dealt, opts, e) {
+        const caster = battle.byId(e.sourceId), a = opts.attacker;
+        if (a && caster && (a === caster || !battle.hostile(caster, a))) battle.removeEffect(c, e);
+      },
       async overrideTurn(battle, c, e) {
         const from = battle.byId(e.sourceId);
         if (!from || from.dead) return false;
@@ -161,13 +165,13 @@
       }
     },
     calmed: {
-      name: "Calmed", tone: "bad", condition: true, conditionKey: "charmed", endsOnDamage: true,
-      text: "Indifferent toward its enemies (Calm Emotions): it doesn't fight. Ends if it takes damage.",
+      name: "Calmed", tone: "bad", condition: true, conditionKey: "charmed", endsOnDamage: true, endsOnAllyDamaged: true,
+      text: "Indifferent toward its enemies (Calm Emotions): it doesn't fight. Ends if it takes damage or sees one of its allies take damage.",
       async overrideTurn(battle, c) { battle.log(`${c.name} feels no urge to fight.`, { actor: c }); return true; }
     },
     compelled: {
       name: "Compelled", tone: "bad", condition: true, conditionKey: "charmed",
-      text: "Charmed (Compulsion): on its turn it must move as far as it can in the direction the caster chooses. It repeats the Wisdom save at the end of each turn.",
+      text: "Charmed (Compulsion): on its turn it must move as far as it can in the direction the caster chooses. After moving it repeats the Wisdom save.",
       async overrideTurn(battle, c, e) {
         const caster = battle.byId(e.sourceId);
         const dir = caster?.effects.find(x => x.key === "compulsion")?.data.point;
@@ -178,6 +182,12 @@
         battle.log(`${c.name} is compelled to move.`, { actor: c });
         await moveInDirection(battle, c, dx, dy);
         if (c.turn) c.turn.moved += battle.movementLeft(c);
+
+        const se = e.data.afterMove;
+        if (se && !c.dead) {
+          const s = await battle.savingThrow(c, se.ability, se.dc, { label: "Compulsion", by: caster });
+          if (s.success) { battle.removeEffect(c, e); battle.log(`${c.name} shakes off the compulsion.`, { actor: c }); }
+        }
         return false;
       }
     },
@@ -289,7 +299,7 @@
       text: "Concentration. A creature within 30 ft turns into another creature whose Challenge Rating is no higher than its own (or its level), with that creature's hit points as temporary hit points. An unwilling target makes a Wisdom save. (Making it permanent after an hour, and turning objects into creatures, isn't simulated.)"
     }),
     {
-      ...base({ name: "Shapechange", level: 9, concentration: true, text: "Concentration. You turn into a creature whose Challenge Rating is no higher than your level (not a Construct or Undead), gaining its statistics and its hit points as temporary hit points. You keep your Intelligence, Wisdom, Charisma and features. (Changing to another form as an action, and casting spells in a new form, aren't simulated.)" }),
+      ...base({ name: "Shapechange", level: 9, concentration: true, text: "Concentration. You turn into a creature whose Challenge Rating is no higher than your level (not a Construct or Undead), gaining its statistics and its hit points as temporary hit points. You keep your Intelligence, Wisdom, Charisma, features and Spellcasting. (Changing to another form as an action isn't simulated.)" }),
       target: { type: "self" },
       tags: ["spell", "concentration", "buff"],
       summary: () => "Become a mighty creature",
@@ -298,7 +308,7 @@
         const form = await chooseForm(battle, actor, "Shapechange", list, strongest(list));
         if (!form) return;
         battle.endConcentration(actor, "switching to Shapechange");
-        Transform.assume(battle, actor, form, { keepMind: true });
+        Transform.assume(battle, actor, form, { keepMind: true, keepSpells: true });
         const e = battle.addEffect(actor, "shapeChanged", { source: actor });
         battle.startConcentration(actor, "Shapechange", [{ target: actor, effect: e }]);
         battle.log(`${actor.name.replace(/ \(.*\)$/, "")} takes the shape of ${/^[aeiou]/i.test(form.name) ? "an" : "a"} ${form.name}.`, { actor });
@@ -339,23 +349,23 @@
     saveSpell({
       name: "Confusion", level: 4, ability: "wis", concentration: true, area: { shape: "sphere", radius: 10, range: 90 },
       condition: { key: "confused", saveEnds: true }, conditionValue: 9,
-      text: "Concentration. Each creature in a 10-foot radius within 90 ft makes a Wisdom save or is confused: no reactions, and each turn a d10 decides — 1 wander off, 2–6 do nothing, 7–8 attack a random creature in reach, 9–10 act normally. It repeats the save at the end of each turn. (The bigger radius at higher levels isn't simulated.)"
+      text: "Concentration. Each creature in a 10-foot radius within 90 ft makes a Wisdom save or is confused: no reactions, and each turn a d10 decides — 1 wander off, 2–6 do nothing, 7–8 attack a random creature in reach, 9–10 act normally. It can't take Bonus Actions either. It repeats the save at the end of each turn. (The bigger radius at higher levels isn't simulated.)"
     }),
     saveSpell({
       name: "Suggestion", level: 2, range: 30, ability: "wis", concentration: true,
       condition: { key: "suggested" }, conditionValue: 12,
-      text: "Concentration. A creature within 30 ft makes a Wisdom save or is Charmed and follows your suggestion: here, to walk away from the fight. It ends if the target takes damage."
+      text: "Concentration. A creature within 30 ft makes a Wisdom save or is Charmed and follows your suggestion: here, to walk away from the fight. It ends if you or your allies damage the target."
     }),
     saveSpell({
       name: "Mass Suggestion", level: 6, range: 60, ability: "wis", count: () => 12,
       condition: { key: "suggested" }, conditionValue: 12,
-      text: "Up to twelve creatures within 60 ft make a Wisdom save or are Charmed and follow your suggestion (here, to walk away from the fight) for 24 hours. It ends on a creature that takes damage."
+      text: "Up to twelve creatures within 60 ft make a Wisdom save or are Charmed and follow your suggestion (here, to walk away from the fight) for 24 hours. It ends on a creature that you or your allies damage."
     }),
     saveSpell({
       name: "Calm Emotions", level: 2, ability: "cha", concentration: true, area: { shape: "sphere", radius: 20, range: 60 },
       filter: (t, actor, battle) => !isHumanoid(t) ? "Only Humanoids" : battle && !battle.hostile(actor, t) ? "Allies aren't calmed" : true,
       condition: { key: "calmed" }, conditionValue: 10,
-      text: "Concentration. Each enemy Humanoid in a 20-foot radius within 60 ft makes a Charisma save or becomes indifferent and stops fighting until it takes damage. Your allies in the area stop being Charmed or Frightened.",
+      text: "Concentration. Each enemy Humanoid in a 20-foot radius within 60 ft makes a Charisma save or becomes indifferent and stops fighting until it takes damage or sees one of its allies take damage. Your allies in the area stop being Charmed or Frightened.",
       async after(battle, actor, sel) {
         for (const t of battle.alliesOf(actor, true).filter(t => battle.distance({ x: sel.point.x, y: sel.point.y, size: 1 }, t) <= 20)) {
           for (const e of t.effects.filter(e => ["charmed", "frightened"].includes(Arena.Effects.def(e.key).conditionKey || e.key))) battle.removeEffect(t, e);
@@ -366,8 +376,10 @@
       ...saveSpell({
         name: "Compulsion", level: 4, range: 30, ability: "wis", concentration: true, count: () => 6,
         condition: { key: "compelled", saveEnds: true }, conditionValue: 6,
-        text: "Concentration. Creatures you choose within 30 ft make a Wisdom save or are Charmed. On your turns a Bonus Action picks a direction; on its turn each must use all its movement going that way (it can still act). It repeats the save at the end of each turn. (Without a direction, they move away from you.)",
-        async after(battle, actor) {
+        text: "Concentration. Creatures you choose within 30 ft make a Wisdom save or are Charmed. On your turns a Bonus Action picks a direction; on its turn each must use all its movement going that way (it can still act), then repeats the save. (Without a direction, they move away from you.)",
+        async after(battle, actor, sel, targets) {
+
+          for (const t of targets || []) for (const x of t.effects) if (x.key === "compelled" && x.sourceId === actor.id && x.data.saveEnds) { x.data.afterMove = x.data.saveEnds; delete x.data.saveEnds; }
           const e = battle.addEffect(actor, "compulsion", { source: actor, data: { point: null } });
           link(actor, actor, e);
         }
