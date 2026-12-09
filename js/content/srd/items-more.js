@@ -32,6 +32,28 @@
       text: "Dazzling hues: creatures that can see it have Disadvantage on attack rolls against it.",
       targetMods(ctx) { if (V().canSee(ctx.battle, ctx.attacker, ctx.target)) ctx.dis("Robe of Scintillating Colors"); }
     },
+
+    efreetiWish: {
+      name: "Efreeti's Wish", tone: "good",
+      text: "The efreeti will cast Wish once for you (no action, no stress for you). It leaves once it has granted it.",
+      grantsActions(e) {
+        const wish = Arena.Spells.byId.wish;
+        if (!wish) return [];
+        const a = Object.create(wish);
+        Object.assign(a, {
+          name: "Wish (the efreeti grants it)", cost: "free", slotless: true, freeResource: "efreetiWish", noStress: true, itemUid: "efreeti",
+          castWith: { ...(wish.castWith || {}), noComponents: true },
+          usable: () => true,
+          async run(battle, actor, sel) {
+            battle.removeEffect(actor, e);
+            const ef = battle.byId(e.data.efreetiId);
+            await wish.run.call(this, battle, actor, sel);
+            if (ef && !ef.dead) battle.leaveBattle(ef, `Its wish granted, the efreeti vanishes in a flash of fire.`);
+          }
+        });
+        return [a];
+      }
+    },
     acrobatDeflect: { name: "Attack Deflection", tone: "good", acBonus: 5, text: "+5 AC against the attack that triggered it." },
     staffTree: {
       name: "Staff of the Woodlands (tree)", tone: "neutral",
@@ -300,8 +322,8 @@
       }
     },
     "plate-armor-of-etherealness": {
-      arena: "partial", missing: "Casting Etherealness from it.", base: { kind: "armor", fixed: "plate-armor" },
-      compile(ctx, inst, api) { api.armor({}); }
+      arena: "full", base: { kind: "armor", fixed: "plate-armor" },
+      compile(ctx, inst, api) { api.armor({}); api.resource(1, "Plate Armor of Etherealness"); api.spell("etherealness", { cost: 1, label: "Etherealness (Plate Armor of Etherealness, once a day)" }); }
     },
     "talisman-of-pure-good": {
       arena: "partial", missing: "Harming Fiends and Undead that touch it.",
@@ -487,15 +509,20 @@
         text: `Utilize: break the gem and a${v.el === "air" || v.el === "earth" ? "n" : ""} ${cap(v.el)} Elemental appears; it obeys you and acts right after you.` }); }
     },
     "efreeti-bottle": {
-      arena: "partial", missing: "The Wish (a roll of 10 just gives you a friendly efreeti).",
+      arena: "full",
       compile(ctx, inst, api) {
         const key = api.resource(1, "Efreeti Bottle");
         api.action({ id: `efreeti-${inst.uid}`, name: "Efreeti Bottle", cost: "action", resource: key, tags: ["item"], target: { type: "none" },
-          text: "Magic action: open it. Roll 1d10: on a 1 the Efreeti attacks you; otherwise it obeys you for the fight.",
+          text: "Magic action: open it. Roll 1d10: on a 1 the Efreeti attacks you; on a 10 it casts Wish once for you (you choose, and the stress isn't yours), then leaves; otherwise it obeys you for the fight.",
           async run(b, a) {
             const r = D().die(10);
             b.log(`${a.name} unstoppers the bottle; smoke pours out.`, { actor: a, detail: `1d10 = ${r}` });
-            summonFromItem(b, a, ["efreeti"], { label: "Efreeti Bottle", hostile: r === 1 });
+            const [ef] = summonFromItem(b, a, ["efreeti"], { label: "Efreeti Bottle", hostile: r === 1 });
+            if (r === 10 && Arena.Spells.byId.wish) {
+              a.resources.efreetiWish = { max: 1, left: 1 };
+              b.addEffect(a, "efreetiWish", { source: a, data: { efreetiId: ef?.id } });
+              b.log(`"Speak your wish," the efreeti rumbles.`, { actor: a });
+            }
           },
           estimate: (b, a) => b.enemiesOf(a).some(e => R().isActive(e)) ? 10 : 0 });
       }

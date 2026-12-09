@@ -39,6 +39,7 @@
         "content/srd/gear.js",
         "content/srd/items-more.js",
         "content/srd/items-leftovers.js",
+        "content/srd/items-spells.js",
         "content/srd/monsters-srd.js",
         "content/srd/monsters.js"
       ],

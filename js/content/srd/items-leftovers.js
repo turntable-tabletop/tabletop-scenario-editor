@@ -406,10 +406,10 @@
   }
 
   const ELEMENTAL_RINGS = [
-    { id: "air", name: "Air", resist: ["lightning"], spells: [["wind-wall", 1], ["gust-of-wind", 2], ["chain-lightning", 3]] },
-    { id: "earth", name: "Earth", resist: ["acid"], spells: [["stoneskin", 3], ["wall-of-stone", 3], ["earthquake", 5]] },
+    { id: "air", name: "Air", resist: ["lightning"], spells: [["feather-fall", 0], ["wind-wall", 1], ["gust-of-wind", 2], ["chain-lightning", 3]] },
+    { id: "earth", name: "Earth", resist: ["acid"], spells: [["stone-shape", 2], ["stoneskin", 3], ["wall-of-stone", 3], ["earthquake", 5]] },
     { id: "fire", name: "Fire", immune: ["fire"], spells: [["burning-hands", 1], ["fireball", 2], ["wall-of-fire", 3], ["fire-storm", 4]] },
-    { id: "water", name: "Water", spells: [["ice-storm", 2], ["wall-of-ice", 3], ["tsunami", 5]] }
+    { id: "water", name: "Water", spells: [["ice-storm", 2], ["water-walk", 2], ["wall-of-ice", 3], ["tsunami", 5]] }
   ];
 
   Object.assign(RULES, {
@@ -471,7 +471,7 @@
       }
     },
     "ring-of-elemental-command": {
-      arena: "partial", missing: "Languages; Feather Fall (Air), Stone Shape (Earth), Create or Destroy Water and Water Walk (Water) aren't simulated; the Earth ring ignores all Difficult Terrain and doesn't move through solid rock; compelled Elementals fight for you instead of you choosing each move.",
+      arena: "partial", missing: "Languages; Create or Destroy Water (Water) isn't simulated; the Earth ring ignores all Difficult Terrain and doesn't move through solid rock; compelled Elementals fight for you instead of you choosing each move.",
       variants: ELEMENTAL_RINGS.map(r => ({ id: r.id, name: r.name })), variantLabel: "Plane",
       compile(ctx, inst, api) {
         const r = ELEMENTAL_RINGS.find(x => x.id === api.variant.id) || ELEMENTAL_RINGS[0];

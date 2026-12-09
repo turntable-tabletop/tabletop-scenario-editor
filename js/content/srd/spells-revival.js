@@ -40,10 +40,11 @@
       ...base({ name: "Raise Dead", level: 5, text: "Takes 1 hour, so in a fight only a Cleric's Divine Intervention can cast it (as part of a Magic action). Touch the body of a creature on your side that wasn't Undead: it returns to life with 1 hit point. (The 500 GP diamond isn't tracked.)" }),
       tags: ["spell", "heal"],
       noArena: true,
+      wishable: true,
       targetDead: true,
       target: { type: "creature", who: "ally", range: 5 },
       summary: () => "Bring back a dead ally (no time limit in a fight)",
-      usable() { return this.viaDivine ? true : "Takes 1 hour to cast (Divine Intervention can cast it as an action)"; },
+      usable() { return this.viaDivine || this.viaWish ? true : "Takes 1 hour to cast (Divine Intervention or Wish can cast it as an action)"; },
       validTarget(battle, actor, t, from = actor) {
         const ok = B().canRevive(battle, actor, t, { notUndead: true });
         if (ok !== true) return ok;
@@ -54,6 +55,27 @@
         battle.revive(sel.targets[0], "Raise Dead");
       },
       estimate: (battle, actor, sel) => sel.targets?.[0] ? B().worth(sel.targets[0]) : 0
+    },
+    {
+      ...base({ name: "Resurrection", level: 7, text: "Takes 1 hour, so in a fight only Wish can cast it (duplicating it as an action). Touch the body of a creature on your side that wasn't Undead: it returns to life with all its hit points. (The 1,000 GP diamond isn't tracked.)" }),
+      tags: ["spell", "heal"],
+      noArena: true,
+      wishable: true,
+      targetDead: true,
+      target: { type: "creature", who: "ally", range: 5 },
+      summary: () => "Bring back a dead ally with full hit points",
+      usable() { return this.viaWish ? true : "Takes 1 hour to cast (Wish can cast it as an action)"; },
+      validTarget(battle, actor, t, from = actor) {
+        const ok = B().canRevive(battle, actor, t, { notUndead: true });
+        if (ok !== true) return ok;
+        return touch(actor, t, from) ? true : "Out of reach (touch)";
+      },
+      async run(battle, actor, sel) {
+        const t = sel.targets[0];
+        battle.log(`${actor.name} casts Resurrection on ${t.name}.`, { actor });
+        battle.revive(t, "Resurrection", { hp: t.maxHp });
+      },
+      estimate: (battle, actor, sel) => sel.targets?.[0] ? B().worth(sel.targets[0]) * 1.5 : 0
     }
   ];
   Arena.Spells.add(list);

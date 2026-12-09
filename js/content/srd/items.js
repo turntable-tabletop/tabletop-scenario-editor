@@ -322,8 +322,17 @@
       }
     },
     "luck-blade": {
-      arena: "partial", missing: "Wish.", base: { kind: "weapon", filter: named("glaive", "greatsword", "longsword", "rapier", "scimitar", "sickle", "shortsword") },
-      compile(ctx, inst, api) { api.weapon({ bonus: 1 }); api.saves(1); api.resource(1, "Luck Blade (luck)"); api.feature("item-luck-blade"); },
+      arena: "full", base: { kind: "weapon", filter: named("glaive", "greatsword", "longsword", "rapier", "scimitar", "sickle", "shortsword") },
+
+      counts: [{ key: "wish", label: "Wish charges", min: 0, max: 3, value: 2 }],
+      compile(ctx, inst, api) {
+        api.weapon({ bonus: 1 }); api.saves(1); api.resource(1, "Luck Blade (luck)"); api.feature("item-luck-blade");
+        const n = Math.max(0, Math.min(3, Number.isFinite(inst.counts?.wish) ? inst.counts.wish : 2));
+        if (n > 0 && Arena.Spells.byId.wish) {
+          const k = api.resource(1, "Luck Blade (Wish)", "wish");
+          ctx.actions.push({ spell: "wish", castWith: { ability: ctx.casters[0]?.ability || "cha" }, freeResource: k, freeCost: 1, slotless: true, itemUid: inst.uid, label: `Wish (Luck Blade, ${n} charge${n > 1 ? "s" : ""} left)`, source: "Luck Blade" });
+        }
+      },
       rescueOptions(battle, c) {
         const key = Object.keys(c.resources).find(k => c.template.resourceNames?.[k] === "Luck Blade (luck)"); const r = key && c.resources[key];
         return r?.left > 0 && !R().isIncapacitated(c) ? [{ id: "luck-blade", label: "Luck Blade (reroll)", reroll: true, pay: () => r.left-- }] : [];

@@ -13,7 +13,8 @@
   const cap = s => s[0].toUpperCase() + s.slice(1);
 
   function wishable() {
-    return Arena.Spells.list.filter(s => s.level >= 1 && s.level <= 8 && !s.notSimulated && !s.noArena && !s.smite &&
+
+    return Arena.Spells.list.filter(s => s.level >= 1 && s.level <= 8 && !s.notSimulated && (!s.noArena || s.wishable) && !s.smite &&
       s.cost !== "reaction" && s.cost !== "never" && s.id !== "wish" && s.tags?.includes("spell"))
       .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
   }
@@ -35,6 +36,7 @@
         Object.assign(copy, {
           name: `Wish: ${spell.name}`, cost: "free", slotless: true, freeResource: "wishSpell", castLevel: spell.level,
           itemUid: "wish",
+          noArena: false, viaWish: true,
           castWith: { ...(spell.castWith || {}), noComponents: true },
           estimate: () => 0,
           async run(battle, actor, sel) {
@@ -136,14 +138,14 @@
       if (mode === "health") {
         for (const t of tenAllies(battle, actor, (a, b) => (b.maxHp - b.hp) - (a.maxHp - a.hp))) restore(battle, t);
         battle.log(`Wounds close and spells fall away: Instant Health.`, { actor });
-        return stress(battle, actor);
+        return this.noStress ? undefined : stress(battle, actor);
       }
       if (mode === "resist") {
         const type = await battle.ask(actor, { title: "Wish", text: "Resistance to which damage type?", options: DAMAGE_TYPES.map((t, i) => ({ id: t, label: cap(t), primary: !i })), ai: () => "fire" });
         const who = tenAllies(battle, actor, (a, b) => battle.distance(actor, a) - battle.distance(actor, b));
         for (const t of who) battle.addEffect(t, "wishResistance", { source: actor, data: { type } });
         battle.log(`${who.map(t => t.name).join(", ")} gain Resistance to ${cap(type)} damage.`, { actor });
-        return stress(battle, actor);
+        return this.noStress ? undefined : stress(battle, actor);
       }
       if (mode === "immune") {
         const id = await battle.ask(actor, { title: "Wish", text: "Immunity to which spell?", options: foeSpells.map((s, i) => ({ id: s.id, label: s.name, primary: !i })), ai: () => foeSpells[0].id });
@@ -152,7 +154,7 @@
         const who = tenAllies(battle, actor, (a, b) => battle.distance(actor, a) - battle.distance(actor, b));
         for (const t of who) battle.addEffect(t, "wishSpellImmunity", { source: actor, data: { spellId: sp.id, name: sp.name } });
         battle.log(`${who.map(t => t.name).join(", ")} become immune to ${sp.name}.`, { actor });
-        return stress(battle, actor);
+        return this.noStress ? undefined : stress(battle, actor);
       }
       const sp = await askSpell(battle, actor);
       if (!sp) return;
