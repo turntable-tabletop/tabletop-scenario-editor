@@ -226,7 +226,7 @@
   async function divineWord(battle, actor, t) {
     if (isType(t, /celestial|elemental|fey|fiend/)) { battle.kill(t, `${t.name} is cast back to its home plane by the Divine Word.`); return; }
     const hp = t.hp;
-    if (hp <= 20) { battle.kill(t, `${t.name} dies at the Divine Word.`); return; }
+    if (hp <= 20) { battle.instantDeath(t, `${t.name} dies at the Divine Word.`); return; }
     const forever = { source: actor };
     if (hp <= 30) for (const k of ["blinded", "deafened", "stunned"]) battle.addEffect(t, k, forever);
     else if (hp <= 40) for (const k of ["blinded", "deafened"]) battle.addEffect(t, k, forever);

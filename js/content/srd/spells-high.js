@@ -29,8 +29,8 @@
       targetMods(ctx) { ctx.dis("target is Invisible"); }
     },
     deathWard: {
-      name: "Death Ward", tone: "good",
-      text: "The first time it would drop to 0 hit points, it drops to 1 instead."
+      name: "Death Ward", tone: "good", negatesInstantDeath: true,
+      text: "The first time it would drop to 0 hit points, it drops to 1 instead. It also negates one effect that would kill it outright without dealing damage."
     },
     phantasmalKiller: {
       name: "Phantasmal Killer", tone: "bad",
@@ -52,15 +52,55 @@
     },
     holyAura: {
       name: "Holy Aura", tone: "good",
-      text: "Advantage on saving throws, and attack rolls against it have Disadvantage.",
+      text: "Advantage on saving throws, and attack rolls against it have Disadvantage. A Fiend or Undead that hits it in melee makes a Constitution save or is Blinded until the end of its next turn.",
       saveMods(ctx) { ctx.adv("Holy Aura"); },
-      targetMods(ctx) { ctx.dis("target has Holy Aura"); }
+      targetMods(ctx) { ctx.dis("target has Holy Aura"); },
+      async afterHitBy(battle, c, attacker, info, e) {
+        if (info.mode !== "melee" || !e.data.dc || attacker.dead || !/fiend|undead/i.test(attacker.template.type || "")) return;
+        const s = await battle.savingThrow(attacker, "con", e.data.dc, { label: "Holy Aura", by: battle.byId(e.sourceId), against: "blinded" });
+        if (!s.success) { battle.addEffect(attacker, "blinded", { source: battle.byId(e.sourceId) || c, ends: battle.untilEndOfNextTurn(attacker) }); battle.log(`${attacker.name} is blinded by the holy light.`, { actor: attacker }); }
+      }
+    },
+    incendiaryDrift: {
+      name: "Incendiary Cloud", tone: "good",
+      text: "At the start of each of your turns the cloud of embers drifts 10 feet away from you, in a direction you choose.",
+      async onTurnStart(battle, c, e) {
+        const z = battle.zones.find(z => z.id === e.data.zoneId);
+        if (!z) { battle.removeEffect(c, e); return; }
+        const names = { "0,-1": "north", "1,-1": "north-east", "1,0": "east", "1,1": "south-east", "0,1": "south", "-1,1": "south-west", "-1,0": "west", "-1,-1": "north-west" };
+        const here = battle.distance(c, { x: z.x, y: z.y, size: 1 });
+        const opts = Object.keys(names).map(k => { const [dx, dy] = k.split(",").map(Number); return { id: k, x: z.x + 2 * dx, y: z.y + 2 * dy }; })
+          .filter(p => battle.grid.inBounds(p.x, p.y) && battle.distance(c, { x: p.x, y: p.y, size: 1 }) > here);
+        if (!opts.length) return;
+
+        const score = p => battle.combatants.filter(t => R().isActive(t) && battle.inZone({ ...z, x: p.x, y: p.y }, t)).reduce((s, t) => s + (battle.hostile(c, t) ? 1 : t === c ? -3 : -1), 0);
+        const best = opts.reduce((a, b) => (score(b) > score(a) ? b : a));
+        const pick = await battle.ask(c, { title: "Incendiary Cloud", text: "Which way does the cloud drift (10 ft away from you)?", options: opts.map(p => ({ id: p.id, label: names[p.id], primary: p === best })), ai: () => best.id });
+        const to = opts.find(p => p.id === pick) || best;
+        z.x = to.x; z.y = to.y;
+        battle.log(`The Incendiary Cloud drifts ${names[to.id]}.`, { actor: c });
+        battle.changed();
+        for (const t of battle.combatants.filter(t => !t.dead && battle.inZone(z, t))) await battle.zoneHit(z, t);
+      }
+    },
+    weirdTerror: {
+      name: "Weird", tone: "bad", condition: true, conditionKey: "frightened",
+      text: "Frightened by illusory terrors. At the end of each of its turns it makes a Wisdom save: a failure deals 5d10 Psychic damage, a success ends it.",
+      attackerMods(ctx) { ctx.dis("Frightened"); },
+      checkMods(ctx) { ctx.dis("Frightened"); },
+      async onTurnEnd(battle, c, e) {
+        const s = await battle.savingThrow(c, "wis", e.data.dc, { label: "Weird", by: battle.byId(e.sourceId) });
+        if (s.success) { battle.removeEffect(c, e); return; }
+        const r = D().roll("5d10");
+        await battle.dealDamage(c, r.total, "psychic", { attacker: battle.byId(e.sourceId), detail: `Weird: ${r.text}` });
+      }
     },
     foresight: {
       name: "Foresight", tone: "good",
-      text: "Advantage on attack rolls and saving throws; attack rolls against it have Disadvantage.",
+      text: "Advantage on D20 Tests (attack rolls, ability checks and saving throws); attack rolls against it have Disadvantage.",
       attackerMods(ctx) { ctx.adv("Foresight"); },
       saveMods(ctx) { ctx.adv("Foresight"); },
+      checkMods(ctx) { ctx.adv("Foresight"); },
       targetMods(ctx) { ctx.dis("target has Foresight"); }
     },
     rooted: {
@@ -95,7 +135,8 @@
     saveSpell({
       name: "Vitriolic Sphere", level: 4, ability: "dex", damage: "10d4", type: "acid", half: true, upcastDice: 2,
       area: { shape: "sphere", radius: 20, range: 150 },
-      text: "A 20-foot-radius burst of acid within 150 ft. Dexterity save: 10d4 Acid, half on a success (the lingering damage isn't simulated)."
+      text: "A 20-foot-radius burst of acid within 150 ft. Dexterity save: 10d4 Acid and another 5d4 Acid at the end of its next turn on a failure, half the initial damage on a success. +2d4 initial damage per slot level above 4th.",
+      onFail: async (b, a, t) => { b.addEffect(t, "acidArrow", { source: a, ends: b.untilEndOfNextTurn(t), data: { damage: "5d4", label: "Vitriolic Sphere" } }); }
     }),
     saveSpell({
       name: "Phantasmal Killer", level: 4, range: 120, ability: "wis", damage: "4d10", type: "psychic", half: true, upcastDice: 1, concentration: true,
@@ -115,15 +156,23 @@
       estimate: (b, a) => R().hasEffect(a, "fireShield") ? 0 : b.enemiesOf(a).some(e => R().isActive(e) && b.distance(a, e) <= 10) ? 7 : 0
     },
     buffSpell({ name: "Greater Invisibility", level: 4, range: 5, effect: "greaterInvisibility", concentration: true, value: 9, summary: "Invisible, even while attacking", text: "Concentration. A creature you touch is Invisible, even while it attacks or casts spells." }),
-    buffSpell({ name: "Death Ward", level: 4, range: 5, effect: "deathWard", value: 2, summary: "Drop to 1 HP instead of 0, once", text: "Touch a creature: the first time it would drop to 0 hit points, it drops to 1 instead.",
+    buffSpell({ name: "Death Ward", level: 4, range: 5, effect: "deathWard", value: 2, summary: "Drop to 1 HP instead of 0, once", text: "Touch a creature: the first time it would drop to 0 hit points, it drops to 1 instead (or an effect that would kill it outright without damage fails), and the spell ends.",
       after: async (b, a, sel) => { for (const t of sel.targets) if (!t.features.some(f => f.id === "death-ward-check")) t.features.push(Arena.Features.get("death-ward-check")); } }),
     {
-      ...base({ name: "Guardian of Faith", level: 4, text: "A spectral guardian appears within 30 ft. Enemies that enter its 10-foot area or end their turn there make a Dexterity save: 20 Radiant damage, half on a success." }),
+      ...base({ name: "Guardian of Faith", level: 4, text: "A spectral guardian appears within 30 ft. Enemies that move within 10 feet of it (first time on a turn) or start their turn there make a Dexterity save: 20 Radiant damage, half on a success. It vanishes after dealing 60 damage in total." }),
       ...areaMethods({ shape: "sphere", radius: 10, range: 30 }),
       tags: ["spell", "zone"],
       summary: () => "Guardian: 20 radiant to nearby enemies",
       async run(battle, actor, sel) {
-        battle.addZone({ owner: actor, x: sel.point.x, y: sel.point.y, radius: 10, name: "Guardian of Faith", save: { ability: "dex", dc: this.casting(actor).dc }, damage: "20", type: "radiant", half: true });
+        const dc = this.casting(actor).dc;
+        let dealt = 0;
+        battle.addZone({ owner: actor, x: sel.point.x, y: sel.point.y, radius: 10, name: "Guardian of Faith", damage: "20", type: "radiant", startTurn: true, endTurn: false,
+          async onHit(b, t, zone) {
+            const s = await b.savingThrow(t, "dex", dc, { label: "Guardian of Faith", by: actor });
+            const amt = b.saveDamage(t, 20, s.success, true, "dex");
+            if (amt > 0) dealt += (await b.dealDamage(t, amt, "radiant", { attacker: actor, detail: `Guardian of Faith: 20${amt < 20 ? " → halved" : ""}` })) || 0;
+            if (dealt >= 60) { b.removeZone(zone); b.log("The Guardian of Faith vanishes.", { actor }); }
+          } });
         battle.log(`${actor.name} summons a Guardian of Faith.`, { actor });
       },
       estimate(battle, actor, sel) { return zoneEstimate(battle, actor, this, sel, 15, 2); }
@@ -140,10 +189,10 @@
       text: "A 10-foot-radius column of divine fire within 60 ft. Dexterity save: 5d6 Fire + 5d6 Radiant, half on a success."
     }),
     saveSpell({
-      name: "Insect Plague", level: 5, ability: "con", concentration: true, damage: "4d10", type: "piercing", half: true,
+      name: "Insect Plague", level: 5, ability: "con", concentration: true, damage: "4d10", type: "piercing", half: true, upcastDice: 1,
       area: { shape: "sphere", radius: 20, range: 300 },
-      text: "Concentration. A 20-foot-radius swarm within 300 ft. Creatures inside when it appears, that enter it, or that end their turn there make a Constitution save: 4d10 Piercing, half on a success.",
-      after: async (b, a, sel) => { const z = b.addZone({ owner: a, x: sel.point.x, y: sel.point.y, radius: 20, name: "Insect Plague", save: { ability: "con", dc: R().casting(a, Arena.Spells.byId["insect-plague"]).dc }, damage: "4d10", type: "piercing", half: true, concentration: true }); }
+      text: "Concentration. A 20-foot-radius swarm within 300 ft: Difficult Terrain. Creatures inside when it appears, that enter it, or that end their turn there make a Constitution save: 4d10 Piercing, half on a success. +1d10 per slot level above 5th.",
+      after: async (b, a, sel) => { b.addZone({ owner: a, x: sel.point.x, y: sel.point.y, radius: 20, name: "Insect Plague", save: { ability: "con", dc: R().casting(a, Arena.Spells.byId["insect-plague"]).dc }, damage: `${4 + (sel.slotLevel || 5) - 5}d10`, type: "piercing", half: true, concentration: true, slows: true, affectsAll: true }); }
     }),
     saveSpell({
       name: "Hold Monster", level: 5, range: 90, ability: "wis", concentration: true, count: slot => slot - 4,
@@ -221,8 +270,12 @@
     saveSpell({
       name: "Incendiary Cloud", level: 8, ability: "dex", damage: "10d8", type: "fire", half: true, concentration: true,
       area: { shape: "sphere", radius: 20, range: 150 },
-      text: "Concentration. A 20-foot-radius cloud of embers within 150 ft. Creatures inside, entering or ending their turn there make a Dexterity save: 10d8 Fire, half on a success.",
-      after: async (b, a, sel) => { b.addZone({ owner: a, x: sel.point.x, y: sel.point.y, radius: 20, name: "Incendiary Cloud", obscures: "heavy", save: { ability: "dex", dc: R().casting(a, Arena.Spells.byId["incendiary-cloud"]).dc }, damage: "10d8", type: "fire", half: true, concentration: true }); }
+      text: "Concentration. A 20-foot-radius cloud of embers within 150 ft. Creatures inside, entering or ending their turn there make a Dexterity save: 10d8 Fire, half on a success. At the start of each of your turns it drifts 10 ft away from you in a direction you choose.",
+      after: async (b, a, sel) => {
+        const z = b.addZone({ owner: a, x: sel.point.x, y: sel.point.y, radius: 20, name: "Incendiary Cloud", obscures: "heavy", save: { ability: "dex", dc: R().casting(a, Arena.Spells.byId["incendiary-cloud"]).dc }, damage: "10d8", type: "fire", half: true, concentration: true });
+        const e = b.addEffect(a, "incendiaryDrift", { source: a, data: { zoneId: z.id } });
+        if (a.concentration && e) a.concentration.links.push({ target: a, effect: e });
+      }
     }),
     {
       ...base({ name: "Power Word Stun", level: 8, text: "A creature within 60 ft with 150 hit points or fewer is Stunned (Constitution save at the end of each of its turns ends it). Otherwise its Speed is 0 until your next turn." }),
@@ -240,7 +293,8 @@
     buffSpell({
       name: "Holy Aura", level: 8, range: 30, effect: "holyAura", concentration: true, count: () => 8, value: 5,
       summary: "Allies within 30 ft: advantage on saves, attacks against them have disadvantage",
-      text: "Concentration. Creatures of your choice within 30 ft have Advantage on saves, and attack rolls against them have Disadvantage."
+      data: (actor, slot, spell) => ({ dc: spell.casting(actor).dc }),
+      text: "Concentration. Creatures of your choice within 30 ft have Advantage on saves, and attack rolls against them have Disadvantage. A Fiend or Undead that hits one of them in melee makes a Constitution save or is Blinded until the end of its next turn."
     }),
 
     saveSpell({
@@ -251,8 +305,10 @@
     saveSpell({
       name: "Weird", level: 9, ability: "wis", damage: "10d10", type: "psychic", half: true, concentration: true,
       area: { shape: "sphere", radius: 30, range: 120 },
-      condition: { key: "frightened", saveEnds: true }, conditionValue: 6,
-      text: "Concentration. Creatures in a 30-foot radius within 120 ft make a Wisdom save: 10d10 Psychic and Frightened on a failure, half damage on a success."
+      condition: { key: "weirdTerror" }, conditionValue: 6,
+      filter: (t, actor, battle) => battle && !battle.hostile(actor, t) ? "Spares your allies (creatures of your choice)" : true,
+      text: "Concentration. Creatures of your choice (your enemies) in a 30-foot radius within 120 ft make a Wisdom save: 10d10 Psychic and Frightened on a failure, half damage on a success. A Frightened creature repeats the save at the end of each of its turns: 5d10 Psychic on a failure, a success ends it.",
+      after: async (b, a, sel, targets) => { const dc = R().casting(a, Arena.Spells.byId.weird).dc; for (const t of targets) for (const e of t.effects) if (e.key === "weirdTerror" && e.sourceId === a.id) e.data.dc = dc; }
     }),
     {
       ...base({ name: "Power Word Kill", level: 9, text: "A creature within 60 ft with 100 hit points or fewer dies. Otherwise it takes 12d12 Psychic damage. (A Bard's Words of Creation adds a second creature.)" }),
@@ -263,14 +319,14 @@
         battle.log(`${actor.name} speaks a Power Word: Kill!`, { actor });
         for (const t of Arena.Spells.helpers.wordsOfCreation(battle, sel.targets)) {
           if (t.dead) continue;
-          if (t.hp <= 100) battle.kill(t, `${t.name} dies instantly.`);
+          if (t.hp <= 100) battle.instantDeath(t, `${t.name} dies instantly.`);
           else { const r = D().roll("12d12"); await battle.dealDamage(t, r.total, "psychic", { attacker: actor, detail: r.text }); }
         }
       },
       estimate: (b, a, sel) => sel.targets.reduce((s, t) => s + (t.hp <= 100 ? t.hp + 10 : 78), 0)
     },
     {
-      ...base({ name: "Mass Heal", level: 9, text: "Restore up to 700 hit points, divided among creatures of your choice within 60 ft." }),
+      ...base({ name: "Mass Heal", level: 9, text: "Restore up to 700 hit points, divided among creatures of your choice within 60 ft. Creatures it heals are cured of Blinded, Deafened and Poisoned." }),
       tags: ["spell", "heal"],
       target: { type: "none" },
       summary: () => "700 HP shared among allies",
@@ -280,11 +336,12 @@
         for (const c of battle.alliesOf(actor, true).filter(c => !c.dead && battle.distance(actor, c) <= 60).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)) {
           const give = Math.min(pool, c.maxHp - c.hp);
           if (give > 0) { battle.heal(c, give, "Mass Heal"); pool -= give; }
+          if (give > 0 || c.effects.some(e => ["blinded", "deafened", "poisoned"].includes(e.key))) for (const k of ["blinded", "deafened", "poisoned"]) battle.removeEffect(c, k);
         }
       },
       estimate: (b, a) => b.alliesOf(a, true).filter(c => !c.dead && R().isBloodied(c)).length * 30
     },
-    buffSpell({ name: "Foresight", level: 9, range: 5, effect: "foresight", value: 15, summary: "Advantage on attacks and saves; attacks against have Disadvantage", text: "A creature you touch has Advantage on attacks and saves, and attacks against it have Disadvantage." })
+    buffSpell({ name: "Foresight", level: 9, range: 5, effect: "foresight", value: 15, summary: "Advantage on attacks and saves; attacks against have Disadvantage", text: "A creature you touch has Advantage on D20 Tests (attacks, ability checks and saves), and attacks against it have Disadvantage." })
   ];
   Arena.Spells.add(list);
 

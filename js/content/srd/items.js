@@ -317,7 +317,7 @@
         if (!(r?.left > 0)) return;
         h.afterDamage.push(async () => {
           const s = await h.battle.savingThrow(h.target, "con", 15, { label: "Life Stealing", by: h.attacker });
-          if (!s.success) { r.left--; h.battle.kill(h.target, `The Nine Lives Stealer tears out ${h.target.name}'s life force!`); }
+          if (!s.success) { r.left--; h.battle.instantDeath(h.target, `The Nine Lives Stealer tears out ${h.target.name}'s life force!`); }
         });
       }
     },

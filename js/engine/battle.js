@@ -2058,6 +2058,13 @@
       this.log(`${c.name} falls unconscious!`, { kind: "death" });
     }
 
+    instantDeath(c, message, opts = {}) {
+      const e = c.effects.find(x => Arena.Effects.def(x.key).negatesInstantDeath);
+      if (e) { this.removeEffect(c, e); this.log(`${Arena.Effects.def(e.key).name} saves ${c.name} from death!`, { kind: "save" }); return false; }
+      this.kill(c, message, opts);
+      return true;
+    }
+
     kill(c, message, opts = {}) {
 
       if (opts.dust) c.dust = true;

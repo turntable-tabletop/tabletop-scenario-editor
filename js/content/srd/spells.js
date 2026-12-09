@@ -1457,7 +1457,7 @@
       async onTurnEnd(battle, c, e) {
         const r = D().roll(e.data.damage || "2d4");
         battle.removeEffect(c, e);
-        await battle.dealDamage(c, r.total, "acid", { detail: `Acid Arrow: ${r.text}` });
+        await battle.dealDamage(c, r.total, "acid", { detail: `${e.data.label || "Acid Arrow"}: ${r.text}` });
       }
     },
     invisibleSpell: {
