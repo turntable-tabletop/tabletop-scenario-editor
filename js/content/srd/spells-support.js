@@ -65,8 +65,15 @@
     },
     protectedEvilGood: {
       name: "Protection from Evil and Good", tone: "good",
-      text: "Aberrations, Celestials, Elementals, Fey, Fiends and Undead have Disadvantage on attack rolls against it.",
-      targetMods(ctx) { if (OTHERWORLDLY.test(ctx.attacker.template.type || "")) ctx.dis("Protection from Evil and Good"); }
+      text: "Aberrations, Celestials, Elementals, Fey, Fiends and Undead have Disadvantage on attack rolls against it, and can't Charm or Frighten it.",
+      targetMods(ctx) { if (OTHERWORLDLY.test(ctx.attacker.template.type || "")) ctx.dis("Protection from Evil and Good"); },
+      blocksConditionFrom: (source, key) => ["charmed", "frightened"].includes(key) && OTHERWORLDLY.test(source.template?.type || ""),
+
+      saveMods(ctx) {
+        const def = ctx.against && Arena.Effects.catalog[ctx.against];
+        const k = def ? def.conditionKey || ctx.against : ctx.against;
+        if (["charmed", "frightened"].includes(k) && ctx.by && OTHERWORLDLY.test(ctx.by.template?.type || "")) ctx.adv("Protection from Evil and Good");
+      }
     },
     beacon: {
       name: "Beacon of Hope", tone: "good",
@@ -84,8 +91,20 @@
       checkMods(ctx, e) { if (ctx.ability === e.data.ability) ctx.adv("Enhance Ability"); }
     },
     freedomOfMovement: {
-      name: "Freedom of Movement", tone: "good", conditionImmune: ["paralyzed", "restrained", "grappled"],
-      text: "Can't be Paralyzed or Restrained, and slips out of grapples. (Its Speed can still be reduced here.)"
+      name: "Freedom of Movement", tone: "good", conditionImmune: ["paralyzed", "restrained"], ignoresDifficultTerrain: true,
+      text: "Can't be Paralyzed or Restrained, can spend 5 feet of movement to escape a grapple, ignores Difficult Terrain and swims at its Speed. (Its Speed can still be reduced here.)",
+      swimSpeed: c => c.baseSpeed,
+      grantsActions: () => [{
+        id: "freedom-slip", name: "Slip free (Freedom of Movement)", cost: "free", tags: ["feature"], target: { type: "none" },
+        text: "Spend 5 feet of movement to escape a grapple.",
+        usable: (b, a) => !a.effects.some(e => e.key === "grappled") ? "Not grappled" : (a.baseSpeed || 0) - (a.turn?.moved || 0) < 5 ? "Needs 5 feet of movement" : true,
+        async run(battle, actor) {
+          for (const e of actor.effects.filter(e => e.key === "grappled")) battle.removeEffect(actor, e);
+          if (actor.turn) actor.turn.moved += 5;
+          battle.log(`${actor.name} slips free of the grapple.`, { actor });
+        },
+        estimate: () => 8
+      }]
     },
     stoneskin: {
       name: "Stoneskin", tone: "good",
@@ -93,8 +112,13 @@
       resist: () => ["bludgeoning", "piercing", "slashing"]
     },
     charmedSpell: {
-      name: "Charmed (spell)", tone: "bad", condition: true, conditionKey: "charmed", endsOnDamage: true,
+      name: "Charmed (spell)", tone: "bad", condition: true, conditionKey: "charmed",
       text: "Charmed by the caster: it treats them as a friend and won't attack them. Ends if the caster or their allies damage it.",
+      onDamaged(battle, c, dealt, opts, e) {
+        const caster = battle.byId(e.sourceId), a = opts.attacker;
+        if (opts.source?.keepsCharm && a === caster) return;
+        if (caster && a && (a === caster || !battle.hostile(caster, a))) battle.removeEffect(c, e);
+      },
       attackerMods(ctx, e) { if (ctx.target.id === e.sourceId) ctx.dis("Charmed (it doesn't want to attack its friend)"); }
     }
   });
@@ -148,7 +172,7 @@
     buffSpell({
       name: "Protection from Evil and Good", level: 1, range: 5, effect: "protectedEvilGood", concentration: true, value: 4,
       summary: "Disadvantage on attacks from fiends, undead, fey…",
-      text: "Concentration. A creature you touch is protected from Aberrations, Celestials, Elementals, Fey, Fiends and Undead: they have Disadvantage on attack rolls against it. (Its protection from their charms and fear isn't simulated.)",
+      text: "Concentration. A creature you touch is protected from Aberrations, Celestials, Elementals, Fey, Fiends and Undead: they have Disadvantage on attack rolls against it. They also can't Charm or Frighten it. If one of them already Charmed or Frightened it, it has Advantage on new saves against that.",
       aiWhen: (b, a) => b.enemiesOf(a).some(e => R().isActive(e) && OTHERWORLDLY.test(e.template.type || ""))
     }),
     buffSpell({
@@ -171,10 +195,10 @@
     choiceBuff({
       name: "Enhance Ability", level: 2, range: 5, effect: "enhancedAbility", count: slot => slot - 1, concentration: true, value: 0.5,
       summary: "Advantage on checks with one ability",
-      text: "Concentration. A creature you touch has Advantage on ability checks with an ability you choose. One more creature per slot level above 2nd.",
+      text: "Concentration. A creature you touch has Advantage on ability checks with an ability you choose (not Constitution). One more creature per slot level above 2nd.",
       choose: {
         text: t => `Which ability should ${t.name} excel at?`,
-        options: () => R().ABILITIES.map(a => ({ id: a, label: R().ABILITY_NAMES[a] })),
+        options: () => R().ABILITIES.filter(a => a !== "con").map(a => ({ id: a, label: R().ABILITY_NAMES[a] })),
         ai: (b, a, t) => t.abilities.str >= t.abilities.dex ? "str" : "dex"
       },
       data: ability => ({ ability }),
@@ -183,10 +207,10 @@
     {
       ...buffSpell({
         name: "Freedom of Movement", level: 4, range: 5, effect: "freedomOfMovement", value: 3, count: slot => slot - 3,
-        summary: "Immune to Paralyzed, Restrained and grapples",
-        text: "For 1 hour, a creature you touch can't be Paralyzed or Restrained and slips free of grapples. One more creature per slot level above 4th.",
+        summary: "Immune to Paralyzed and Restrained; slips grapples",
+        text: "For 1 hour, a creature you touch can't be Paralyzed or Restrained, can spend 5 feet of movement to escape a grapple, ignores Difficult Terrain and gains a Swim Speed equal to its Speed. One more creature per slot level above 4th.",
         after: async (battle, actor, sel) => {
-          for (const t of sel.targets) for (const e of t.effects.filter(x => ["paralyzed", "restrained", "grappled"].includes(Arena.Effects.def(x.key).conditionKey || x.key))) battle.removeEffect(t, e);
+          for (const t of sel.targets) for (const e of t.effects.filter(x => ["paralyzed", "restrained"].includes(Arena.Effects.def(x.key).conditionKey || x.key))) battle.removeEffect(t, e);
         }
       }),
 
@@ -209,7 +233,7 @@
       text: "A Humanoid within 30 ft makes a Wisdom save (with Advantage, since you're fighting it) or is Charmed by you: it won't attack you. It ends if you or your allies damage it. One more target per slot level above 1st."
     }),
     {
-      ...base({ name: "Power Word Heal", level: 9, range: 60, text: "A creature within 60 ft regains all its hit points and stops being Charmed, Frightened, Paralyzed, Poisoned or Stunned. (A Bard's Words of Creation adds a second creature.)" }),
+      ...base({ name: "Power Word Heal", level: 9, range: 60, text: "A creature within 60 ft regains all its hit points and stops being Charmed, Frightened, Paralyzed, Poisoned or Stunned. A Prone creature can use its Reaction to stand up. (A Bard's Words of Creation adds a second creature.)" }),
       tags: ["spell", "heal"],
       target: { type: "multi", who: "ally", range: 60, distinct: true, count: actor => actor.features.some(f => f.id === "words-of-creation") ? 2 : 1, validWith: wordsOfCreation.validWith },
       summary: () => "Full healing and cures",
@@ -219,16 +243,33 @@
         for (const t of wordsOfCreation(battle, sel.targets)) {
           battle.heal(t, t.maxHp - Math.max(0, t.hp), "Power Word Heal");
           for (const e of t.effects.filter(x => ["charmed", "frightened", "paralyzed", "poisoned", "stunned"].includes(Arena.Effects.def(x.key).conditionKey || x.key))) battle.removeEffect(t, e);
+
+          if (t.hp > 0 && R().hasEffect(t, "prone") && R().canReact(t)) { battle.removeEffect(t, "prone"); t.reactionAvailable = false; battle.log(`${t.name} springs to its feet.`, { actor: t }); }
         }
       },
       estimate: (b, a, sel) => sel.targets.reduce((s, t) => s + (t.hp <= 0 ? 40 : R().isBloodied(t) ? (t.maxHp - t.hp) * 0.8 : 0), 0)
     },
     {
-      ...base({ name: "Dimension Door", level: 4, text: "Teleport to a spot you can picture up to 500 ft away. (Taking a willing creature along isn't simulated.)" }),
+      ...base({ name: "Dimension Door", level: 4, text: "Teleport to a spot you can picture up to 500 ft away. You can take one willing creature within 5 ft of you: it arrives within 5 ft of you." }),
       target: { type: "point", range: 500 },
       summary: () => "Teleport up to 500 ft",
       validPoint: (b, a, p) => b.canStandAt(a, p.x, p.y) ? true : "Occupied",
-      async run(battle, actor, sel) { battle.log(`${actor.name} steps through a Dimension Door.`, { actor }); await battle.teleport(actor, sel.point.x, sel.point.y); }
+      async run(battle, actor, sel) {
+
+        const near = battle.alliesOf(actor).filter(t => t !== actor && R().isActive(t) && battle.distance(actor, t) <= 5);
+        let buddy = null;
+        if (near.length) {
+          const id = await battle.ask(actor, { title: "Dimension Door", text: "Take a willing creature along?", options: [{ id: "none", label: "Go alone", primary: true }, ...near.map(t => ({ id: t.id, label: t.name }))], ai: () => "none" });
+          buddy = near.find(t => t.id === id) || null;
+        }
+        battle.log(`${actor.name} steps through a Dimension Door${buddy ? ` with ${buddy.name}` : ""}.`, { actor });
+        await battle.teleport(actor, sel.point.x, sel.point.y);
+        if (buddy && !actor.dead) {
+          const spot = Arena.Geometry.ring(actor.x, actor.y, 1).find(p => battle.canStandAt(buddy, p.x, p.y, 0));
+          if (spot) await battle.teleport(buddy, spot.x, spot.y);
+          else battle.log(`There's no room for ${buddy.name} beside ${actor.name}.`, { actor });
+        }
+      }
     }
   ];
 

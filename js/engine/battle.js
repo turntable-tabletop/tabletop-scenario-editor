@@ -432,7 +432,7 @@
 
         extraCost: (cell, base) => base * slowExtra(cell) + (others.some(o => crowds(o) && cov(o, cell)) ? base : 0) + (dragging ? base : 0),
 
-        ignoreDifficult: !!(c.turn?.dashFeet > 0 && c.features.some(f => f.dashIgnoresDifficult)) || c.features.some(f => f.ignoresDifficultTerrain),
+        ignoreDifficult: !!(c.turn?.dashFeet > 0 && c.features.some(f => f.dashIgnoresDifficult)) || c.features.some(f => f.ignoresDifficultTerrain) || R().effectDefs(c).some(x => x.def.ignoresDifficultTerrain),
 
         passDoor: d => Arena.Objects.opensOnTheWay(this, this.doorOpener(c), d) ? 0 : null,
 
@@ -736,7 +736,7 @@
       for (const e of [...c.effects]) {
         const se = e.data?.saveEnds;
         if (!se || c.dead || !c.effects.includes(e)) continue;
-        const save = await this.savingThrow(c, se.ability, se.dc, { label: Arena.Effects.def(e.key).name, against: e.key });
+        const save = await this.savingThrow(c, se.ability, se.dc, { label: Arena.Effects.def(e.key).name, against: e.key, by: this.byId(e.sourceId) || null });
         if (save.success) {
           this.removeEffect(c, e);
           this.log(`${c.name} is no longer ${Arena.Effects.def(e.key).name}.`, { actor: c });
@@ -2259,6 +2259,11 @@
       }
       if (def.condition && R().conditionImmune(target, def.conditionKey || key)) {
         this.log(`${target.name} is immune to being ${def.name}.`, { kind: "save" });
+        return null;
+      }
+
+      if (def.condition && source && source !== target && R().hookSources(target).some(({ owner, effect }) => owner.blocksConditionFrom?.(source, def.conditionKey || key, effect))) {
+        this.log(`${target.name} is protected from being ${def.name} by ${source.name}.`, { kind: "save" });
         return null;
       }
       if (source && source !== target) this.touchedDuringTimeStop(source, target);
