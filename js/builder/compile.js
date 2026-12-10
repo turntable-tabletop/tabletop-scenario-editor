@@ -153,7 +153,7 @@
     const activeItems = itemList.filter(x => !x.def.attune || x.inst.attuned);
     for (const x of itemList.filter(x => x.def.attune && !x.inst.attuned)) warnings.push(`${x.def.name} needs attunement to work (tick "attuned").`);
     for (const { def, inst } of activeItems) {
-      const sc = def.scores?.(inst);
+      const sc = def.scores?.(inst, activeItems);
       if (!sc) continue;
       for (const [a, v] of Object.entries(sc.set || {})) {
         if (scores[a] >= v) { warnings.push(`${def.name} does nothing: your ${NAMES[a]} is already ${scores[a]}.`); continue; }
@@ -560,9 +560,10 @@
       const o = weaponOptions(d, false);
       const m = w.mods;
       Object.assign(o, {
-        id: `item-${w.inst.uid}${m.bonusAction ? "-bonus" : m.thrown ? "-thrown" : ""}`,
+        id: `item-${w.inst.uid}${m.bonusAction ? "-bonus" : m.thrown ? "-thrown" : ""}${m.idSuffix ? `-${m.idSuffix}` : ""}`,
         name: `${w.def.name.replace(/, \+1, \+2, or \+3$/, "")}${m.bonus && /\+1, \+2/.test(w.def.name) ? ` +${m.bonus}` : ""}${w.def.base?.fixed ? "" : ` (${d.name})`}${m.nameSuffix ? ` (${m.nameSuffix})` : ""}${m.bonusAction ? " (Bonus Action)" : ""}`,
-        item: w.def.id, itemUid: w.inst.uid, itemKey: `item-${w.inst.uid}`, magic: true, thunderclap: m.thunderclap
+        item: w.def.id, itemUid: w.inst.uid, itemKey: `item-${w.inst.uid}`, magic: true, thunderclap: m.thunderclap,
+        ...(m.flags || {})
       });
       o.attackBonusExtra = (o.attackBonusExtra || 0) + (m.bonus || 0);
       o.damageBonus = (o.damageBonus || 0) + (m.bonus || 0);
@@ -731,7 +732,7 @@
         if (s.notSimulated) { ctx.warnings.push(`${def.name}: ${s.name} isn't simulated yet.`); return; }
         const cost = o.cost ?? 1, level = o.level || s.level;
         ctx.actions.push({
-          spell: id, castWith: { ability: o.ability || casterAbility, dc: o.dc, attack: o.attack, mod: o.mod, noComponents: o.noCounter },
+          spell: id, castWith: { ability: o.ability || casterAbility, dc: o.dc, attack: o.attack, mod: o.mod, noComponents: o.noCounter, options: o.options },
           freeResource: key, freeCost: cost, slotless: true, castLevel: level > 0 ? level : undefined, itemUid: inst.uid, actionCost: o.actionCost, selfOnly: o.selfOnly,
           ...(s.level === 0 && cost > 0 ? { resource: key } : {}),
           label: o.label || `${s.name} (${def.name}${cost === 0 ? ", at will" : cost > 1 || def.charges !== undefined || /charges/i.test(ctx.itemNames[key] || "") ? `, ${cost} charge${cost > 1 ? "s" : ""}` : ""}${level !== s.level ? `, level ${level}` : ""})`,

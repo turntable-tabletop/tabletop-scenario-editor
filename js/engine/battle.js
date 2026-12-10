@@ -1708,7 +1708,8 @@
         this.allyHooks(attacker, "allyHitExtra", (owner, effect, ally) => owner.allyHitExtra(hitCtx, ally, effect));
         parts.push(...hitCtx.extraDamage);
         const hadTempHp = target.tempHp > 0;
-        await this.applyDamageParts(target, parts, { crit, attacker, source: opts.source, fromAttack: true, flat: hitCtx.flatDamage, attackMode: opts.mode, isWeapon: opts.isWeapon });
+
+        if (!hitCtx.noDamage) await this.applyDamageParts(target, parts, { crit, attacker, source: opts.source, fromAttack: true, flat: hitCtx.flatDamage, attackMode: opts.mode, isWeapon: opts.isWeapon });
 
         if (!target.dead) for (const { owner, effect } of R().hookSources(target)) if (owner.afterHitBy) await owner.afterHitBy(this, target, attacker, { mode: opts.mode, hadTempHp, opts }, effect);
 
@@ -1825,6 +1826,13 @@
     async push(source, target, feet, pull = false) {
 
       if (R().effectDefs(target).some(x => x.def.unmovable)) return;
+
+      if (source !== target && !(target.z > 0) && R().isActive(target)) {
+        const info = { source, feet, pull };
+        await this.offerReactions("forcedMove", target, info);
+        feet = info.feet;
+        if (feet < 5) return;
+      }
       const a = G().center(source), b = G().center(target);
       const sign = pull ? -1 : 1;
 

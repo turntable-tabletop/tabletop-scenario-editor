@@ -40,6 +40,7 @@
         "content/srd/items-more.js",
         "content/srd/items-leftovers.js",
         "content/srd/items-spells.js",
+        "content/srd/items-finish.js",
         "content/srd/monsters-srd.js",
         "content/srd/monsters.js"
       ],

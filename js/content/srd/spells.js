@@ -984,12 +984,19 @@
     }),
     saveSpell({
       name: "Command", level: 1, range: 60, ability: "wis",
-      text: "A creature within 60 ft makes a Wisdom save or obeys a one-word command on its next turn: Grovel (falls Prone and ends its turn) or Halt (doesn't move or act).",
-      onFail: async (b, a, t) => {
-        const c = await b.ask(a, { title: "Command", text: `What do you command ${t.name} to do?`, options: [{ id: "halt", label: "Halt!", primary: true }, { id: "grovel", label: "Grovel!" }], ai: () => "halt" });
-        if (c === "grovel") b.addEffect(t, "prone", { source: a });
-        b.addEffect(t, "halted", { source: a, ends: { id: t.id, at: "end", skip: b.current() === t ? 1 : 0 } });
-        b.log(`${t.name} obeys: ${c === "halt" ? "Halt" : "Grovel"}!`, { actor: a });
+      text: "A creature within 60 ft makes a Wisdom save or obeys a one-word command on its next turn: Flee (spends the turn moving away from you as fast as it can), Grovel (falls Prone and ends its turn) or Halt (doesn't move or act).",
+      onFail: async function (b, a, t) {
+
+        const words = [{ id: "halt", label: "Halt!" }, { id: "grovel", label: "Grovel!" }, { id: "flee", label: "Flee!" }].filter(w => !this.castWith?.options || this.castWith.options.includes(w.id));
+        words[0].primary = true;
+        const c = await b.ask(a, { title: "Command", text: `What do you command ${t.name} to do?`, options: words, ai: () => words[0].id });
+        const ends = { id: t.id, at: "end", skip: b.current() === t ? 1 : 0 };
+        if (c === "flee") b.addEffect(t, "commandFlee", { source: a, ends });
+        else {
+          if (c === "grovel") b.addEffect(t, "prone", { source: a });
+          b.addEffect(t, "halted", { source: a, ends });
+        }
+        b.log(`${t.name} obeys: ${({ halt: "Halt", grovel: "Grovel", flee: "Flee" })[c]}!`, { actor: a });
       }
     }),
     healSpell({ name: "Cure Wounds", level: 1, range: 5, dice: "2d8", upcastDice: 2, text: "Touch a creature: it regains 2d8 + your spellcasting modifier hit points. +2d8 per slot level above 1st." }),
@@ -1234,8 +1241,10 @@
     saveSpell({
       name: "Fear", level: 3, ability: "wis", concentration: true,
       area: { shape: "cone", size: 30 },
-      condition: { key: "frightened", saveEnds: true }, conditionValue: 6,
-      text: "Concentration. Each creature in a 30-foot cone makes a Wisdom save or is Frightened (it repeats the save each turn; fleeing isn't simulated)."
+      condition: { key: "fearFlee", saveEnds: true }, conditionValue: 6,
+      text: "Concentration. Each creature in a 30-foot cone makes a Wisdom save or is Frightened: on each of its turns it Dashes away from you by the safest route. It saves again only when it ends a turn where it can't see you.",
+
+      after: async (b, a, sel, targets) => { for (const t of targets) for (const e of t.effects) if (e.key === "fearFlee" && e.sourceId === a.id && e.data.saveEnds) { e.data.dc = e.data.saveEnds.dc; delete e.data.saveEnds; } }
     }),
     saveSpell({
       name: "Hypnotic Pattern", level: 3, ability: "wis", concentration: true,

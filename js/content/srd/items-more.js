@@ -193,8 +193,17 @@
       compile(ctx, inst, api) { flightAction(api, inst, { name: "Winged Boots: fly", speed: 30, resource: api.resource(4, "Winged Boots charges"), text: "Magic action, 1 charge: a 30 ft Fly Speed for 1 hour." }); }
     },
     "wings-of-flying": {
-      arena: "partial", missing: "Folding the wings early.",
-      compile(ctx, inst, api) { flightAction(api, inst, { name: "Wings of Flying: spread", speed: 60, resource: api.resource(1, "Wings of Flying"), text: "Magic action: the cloak becomes wings, a 60 ft Fly Speed for 1 hour. Once per fight." }); }
+      arena: "full",
+      compile(ctx, inst, api) {
+        flightAction(api, inst, { name: "Wings of Flying: spread", speed: 60, resource: api.resource(1, "Wings of Flying"), text: "Magic action: the cloak becomes wings, a 60 ft Fly Speed for 1 hour. Once per fight (they need 1d12 hours after)." });
+        api.action({
+          id: `fold-${inst.uid}`, name: "Wings of Flying: fold", cost: "action", tags: ["item"], target: { type: "none" },
+          text: "Magic action: the wings turn back into a cloak (if you're aloft, you fall). They can't be used again this fight.",
+          usable: (b, a) => a.effects.some(e => e.key === "itemFlight" && e.data.uid === inst.uid) ? true : "The wings aren't spread",
+          async run(b, a) { const e = a.effects.find(x => x.key === "itemFlight" && x.data.uid === inst.uid); if (e) b.removeEffect(a, e); b.log(`${a.name} folds the wings back into a cloak.`, { actor: a }); },
+          estimate: () => 0
+        });
+      }
     },
     "broom-of-flying": {
       arena: "partial", missing: "Sending the broom off on its own, and the slower speed with a heavy load.",
@@ -725,8 +734,8 @@
   potion("potion-of-flying", { text: "A Fly Speed equal to its Speed for 1 hour, and it can hover.",
     effect: async (b, a, t) => { b.addEffect(t, "itemFlight", { source: a, data: { uid: `potion-${t.id}`, name: "Potion of Flying", speed: "walk", hover: true } }); },
     estimate: (b, a, t) => R().canFly(t) ? 0 : t === a && a.actions.some(x => x.tags?.includes("ranged") || x.weapon?.range) ? 1.5 : 0 });
-  potion("potion-of-gaseous-form", { arena: "partial", missing: "Ending it early as a Bonus Action.", text: "The effect of Gaseous Form for 1 hour (no Concentration).",
-    effect: async (b, a, t) => { b.addEffect(t, "gaseous", { source: a }); } });
+  potion("potion-of-gaseous-form", { text: "The effect of Gaseous Form for 1 hour (no Concentration); a Bonus Action ends it early.",
+    effect: async (b, a, t) => { b.addEffect(t, "gaseous", { source: a, data: { potion: true } }); } });
   potion("potion-of-diminution", { text: "The reduce effect of Enlarge/Reduce for 1d4 hours: one size smaller, Disadvantage on Strength checks and saves, weapon damage 1d4 lower.",
     effect: async (b, a, t) => { const old = t.size; if (old > 0) b.resize(t, old - 1); b.addEffect(t, "reduced", { source: a, data: { oldSize: old } }); } });
 

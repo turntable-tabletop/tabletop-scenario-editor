@@ -35,6 +35,27 @@
   }
   Arena.Spells.helpers.flee = flee;
 
+  async function fleeTurn(battle, c, from, o = {}) {
+    if (!from || from.dead || !R().isActive(c)) return false;
+    const useAct = id => { const a = battle.actionsOf(c).find(x => x.id === id || (id === "escape" && (x.tags?.includes("escape") || x.id.startsWith("escape")))); return a && battle.canUse(c, a) === true ? a : null; };
+    const map = battle.movementMapFor(c, R().speed(c) * (o.dash === false ? 1 : 2));
+    const here = battle.distance(c, from);
+    const spot = R().speed(c) > 0 ? battle.bestSquare(c, map, p => battle.distance(p, from)) : null;
+    if (!spot || battle.distance(spot, from) <= here) {
+      const esc = useAct("escape");
+      if (esc) { battle.log(`${c.name} struggles to get away from ${from.name}.`, { actor: c }); await battle.perform(c, esc, {}); return true; }
+      if (o.stuck === "act") return false;
+      const dodge = useAct("dodge");
+      battle.log(`${c.name} cowers, with nowhere to run.`, { actor: c });
+      if (dodge) await battle.perform(c, dodge, {});
+      return true;
+    }
+    battle.log(`${c.name} flees from ${from.name}.`, { actor: c });
+    await flee(battle, c, from);
+    return true;
+  }
+  Arena.Spells.helpers.fleeTurn = fleeTurn;
+
   const enemiesInRange = (battle, actor, range, from = actor) => battle.enemiesOf(actor).filter(t => R().isActive(t) && inRange(battle, actor, t, range, from) === true);
 
   function favouriteSave(actor) {
@@ -205,6 +226,28 @@
         await flee(battle, c, from);
         return true;
       }
+    }
+  });
+  Arena.Effects.add({
+
+    fearFlee: {
+      name: "Frightened (Fear)", tone: "bad", condition: true, conditionKey: "frightened",
+      text: "Frightened: on each of its turns it Dashes away from the caster by the safest route (unless it has nowhere to go). Only when it ends a turn where it can't see the caster does it make a Wisdom save to end the spell on itself.",
+      attackerMods(ctx) { ctx.dis("attacker is Frightened"); },
+      checkMods(ctx) { ctx.dis("Frightened"); },
+      overrideTurn(battle, c, e) { return fleeTurn(battle, c, battle.byId(e.sourceId), { stuck: "act" }); },
+      async onTurnEnd(battle, c, e) {
+        const from = battle.byId(e.sourceId);
+        if (!e.data.dc || !c.effects.includes(e) || (from && !from.dead && Arena.Vision.canSee(battle, c, from))) return;
+        const s = await battle.savingThrow(c, "wis", e.data.dc, { label: "Fear", against: "frightened", by: from });
+        if (s.success) { battle.removeEffect(c, e); battle.log(`${c.name} shakes off the Fear.`, { actor: c }); }
+      }
+    },
+
+    commandFlee: {
+      name: "Commanded: Flee", tone: "bad",
+      text: "Obeys Command on its next turn: it spends the turn moving away from the caster as fast as it can.",
+      overrideTurn(battle, c, e) { return fleeTurn(battle, c, battle.byId(e.sourceId), { stuck: "dodge" }); }
     }
   });
   const EYEBITE_KEYS = ["eyebiteAsleep", "eyebitePanic", "poisoned"];
@@ -631,7 +674,14 @@
       onRemove(battle, c) { if (!battle.canStandAt(c, c.x, c.y)) { const spot = battle.nearestFreeSquare(c); if (spot) { c.x = spot.x; c.y = spot.y; } } }
     },
     gaseous: {
-      name: "Gaseous Form", tone: "good", endsAtZero: true, flySpeed: 10, hover: true, conditionImmune: ["prone"], noAttacks: true, blocksSpells: true,
+      name: "Gaseous Form", tone: "good", endsAtZero: true,
+
+      grantsActions: (e) => e.data?.potion ? [{
+        id: "end-gaseous-potion", name: "End Gaseous Form (potion)", cost: "bonus", tags: ["item"], target: { type: "none" },
+        text: "Bonus Action: turn solid again.",
+        async run(battle, actor) { battle.removeEffect(actor, e); battle.log(`${actor.name} turns solid again.`, { actor }); },
+        estimate: (battle, actor) => actor.hp > actor.maxHp / 2 && battle.enemiesOf(actor).some(o => R().isActive(o) && battle.distance(actor, o) <= 30) ? 2 : 0
+      }] : [], flySpeed: 10, hover: true, conditionImmune: ["prone"], noAttacks: true, blocksSpells: true,
       text: "A misty cloud: Fly Speed 10 ft (hover), Resistance to Bludgeoning, Piercing and Slashing damage, immune to Prone, Advantage on Strength, Dexterity and Constitution saves. It can't attack or cast spells.",
       resist: () => ["bludgeoning", "piercing", "slashing"],
       speedCap: 10,
