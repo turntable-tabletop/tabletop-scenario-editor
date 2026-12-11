@@ -204,22 +204,23 @@
     },
 
     {
-      ...base({ name: "Sleet Storm", level: 3, concentration: true, text: "Concentration. A 40-foot-radius, 20-foot-tall cylinder of sleet within 150 ft for 1 minute: Heavily Obscured and Difficult Terrain. A creature that enters it or starts its turn there makes a Dexterity save or falls Prone; a creature concentrating there makes a Constitution save or loses Concentration." }),
-      ...areaMethods({ shape: "sphere", radius: 40, range: 150 }),
+      ...base({ name: "Sleet Storm", level: 3, concentration: true, text: "Concentration. A 20-foot-radius, 40-foot-tall cylinder of sleet within 150 ft for 1 minute: Heavily Obscured and Difficult Terrain. A creature that enters it (first time on a turn) or starts its turn there makes a Dexterity save or falls Prone and loses Concentration. Exposed flames there are doused." }),
+      ...areaMethods({ shape: "sphere", radius: 20, range: 150 }),
       tags: ["spell", "concentration", "zone"],
       summary(actor) { return `DC ${this.casting(actor).dc} DEX · sleet: Prone, Difficult Terrain`; },
       async run(battle, actor, sel) {
         battle.endConcentration(actor, "switching to Sleet Storm");
         const dc = this.casting(actor).dc;
         const zone = visionZone(battle, actor, sel, {
-          name: "Sleet Storm", radius: 40, obscures: "heavy", concentration: true, startTurn: true, enter: true, slows: true,
+          name: "Sleet Storm", radius: 20, obscures: "heavy", concentration: true, startTurn: true, enter: true, slows: true,
           async onHit(b, t) {
+
+            if (!t._torchOut && t.features.some(f => f.id === "lit-torch")) { t._torchOut = true; b.changed(); b.log(`The sleet puts out ${t.name}'s torch.`, { actor: t }); }
+
             const save = await b.savingThrow(t, "dex", dc, { label: "Sleet Storm", by: actor });
-            if (!save.success && !R().hasEffect(t, "prone")) { b.addEffect(t, "prone", { source: actor }); b.log(`${t.name} slips and falls Prone.`, { actor: t }); }
-            if (t.concentration && t !== actor) {
-              const c = await b.savingThrow(t, "con", dc, { label: "Sleet Storm (Concentration)", by: actor });
-              if (!c.success) b.endConcentration(t, "Sleet Storm");
-            }
+            if (save.success) return;
+            if (!R().hasEffect(t, "prone")) { b.addEffect(t, "prone", { source: actor }); b.log(`${t.name} slips and falls Prone.`, { actor: t }); }
+            if (t.concentration) b.endConcentration(t, "Sleet Storm");
           }
         });
         battle.startConcentration(actor, "Sleet Storm", []);
