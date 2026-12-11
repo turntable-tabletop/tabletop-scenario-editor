@@ -295,7 +295,7 @@
     action.run = async function (battle, actor, sel) {
       const slot = sel.slotLevel || o.level;
       const dc = this.casting(actor).dc + (isSpell && R().hasEffect(actor, "innateSorcery") ? 1 : 0);
-      const targets = this.affected(battle, actor, sel).filter(t => !o.filter || o.filter(t, actor, battle) === true);
+      const targets = this.affected(battle, actor, sel).filter(t => (!o.filter || o.filter(t, actor, battle) === true) && (!this.castWith?.targetFilter || this.castWith.targetFilter(t) === true));
       battle.log(`${actor.name} ${isSpell ? "casts" : "uses"} ${o.name}${o.level ? ` (${ORD[slot]} level)` : ""}${o.area ? `, catching ${targets.length} creature${targets.length === 1 ? "" : "s"}` : ""}.`, { actor });
 
       const empowered = empowerDice(actor, sel);

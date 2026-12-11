@@ -732,7 +732,7 @@
         if (s.notSimulated) { ctx.warnings.push(`${def.name}: ${s.name} isn't simulated yet.`); return; }
         const cost = o.cost ?? 1, level = o.level || s.level;
         ctx.actions.push({
-          spell: id, castWith: { ability: o.ability || casterAbility, dc: o.dc, attack: o.attack, mod: o.mod, noComponents: o.noCounter, options: o.options },
+          spell: id, castWith: { ability: o.ability || casterAbility, dc: o.dc, attack: o.attack, mod: o.mod, noComponents: o.noCounter, options: o.options, targetFilter: o.targetFilter },
           freeResource: key, freeCost: cost, slotless: true, castLevel: level > 0 ? level : undefined, itemUid: inst.uid, actionCost: o.actionCost, selfOnly: o.selfOnly,
           ...(s.level === 0 && cost > 0 ? { resource: key } : {}),
           label: o.label || `${s.name} (${def.name}${cost === 0 ? ", at will" : cost > 1 || def.charges !== undefined || /charges/i.test(ctx.itemNames[key] || "") ? `, ${cost} charge${cost > 1 ? "s" : ""}` : ""}${level !== s.level ? `, level ${level}` : ""})`,

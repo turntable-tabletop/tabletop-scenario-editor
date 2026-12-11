@@ -34,8 +34,38 @@
       allyAcBonus(c, ally) { const e = ally.effects.find(x => x.key === "alertAura"); return e && G().distanceFt(c, { x: e.data.x, y: e.data.y, size: 1 }) <= 60 ? 1 : 0; },
       allySaveMods(ctx, ally, e) { if (G().distanceFt(ctx.creature, { x: e.data.x, y: e.data.y, size: 1 }) <= 60) ctx.flatBonus.push({ value: 1, label: "Rod of Alertness" }); },
       onRemove(battle, c, e) { const z = battle.zones.find(x => x.id === e.data.zoneId); if (z) battle.removeZone(z); }
+    },
+
+    berserk: {
+      name: "Berserk (Berserker Axe)", tone: "bad", curse: true,
+      text: "Berserk: on each of its turns it moves as close as it can to the nearest creature it can see (friend or foe) and attacks it with the axe. It ends when the creature starts a turn with no one it can see within 60 ft.",
+      async overrideTurn(battle, c, e) {
+        const near = () => battle.combatants.filter(o => o !== c && !o.dead && !R().isRemoved(o) && battle.distance(c, o) <= 60 && Arena.Vision.canSee(battle, c, o));
+        if (!near().length) { battle.removeEffect(c, e); battle.log(`${c.name}'s rage subsides.`, { actor: c }); return false; }
+        const nearest = () => { const l = near(); if (!l.length) return null; const d = Math.min(...l.map(o => battle.distance(c, o))); const tied = l.filter(o => battle.distance(c, o) === d); return tied[D().die(tied.length) - 1]; };
+        let t = nearest();
+        const axe = c.actions.find(a => a.weapon?.item === "berserker-axe" && !a.weapon.thrown);
+        const map = battle.movementMapFor(c);
+        const spot = battle.bestSquare(c, map, p => -battle.distance(p, t));
+        if (spot && battle.distance(spot, t) < battle.distance(c, t)) await battle.moveAlong(c, map.pathTo(spot.x, spot.y, spot.z));
+        battle.log(`${c.name} rages at ${t.name}.`, { actor: c });
+        for (let i = 0; i < 6 && axe && R().isActive(c); i++) {
+          if (!t || t.dead || battle.distance(c, t) > (axe.weapon.reach || 5)) t = nearest();
+          if (!t || battle.distance(c, t) > (axe.weapon.reach || 5) || battle.canUse(c, axe) !== true) break;
+          await battle.perform(c, axe, { targets: [t] });
+        }
+        return true;
+      }
+    },
+
+    batCloak: {
+      name: "Cloak of the Bat", tone: "good",
+      text: "In Dim Light or Darkness it can grip the cloak's edges and fly (40 ft). In Bright Light the flight is lost.",
+      flySpeed: c => c._battle && Arena.Vision.lightAt(c._battle, c).level < 2 ? 40 : 0
     }
   });
+
+  const swimmingBeast = t => isType(t, "beast") && R().swimSpeed(t) > 0 ? true : "Only a Beast with a Swim Speed";
 
   const keepZone = (b, owner, zone, name, ends) => b.addEffect(owner, "itemZone", { source: owner, ends, data: { zoneId: zone.id, name } });
 
@@ -298,10 +328,201 @@
           }
         })).casting = fixedDc(15);
       }
+    },
+
+    "shield-of-the-cavalier": {
+      arena: "partial", missing: "Protective Field against a saving throw from an area of effect (only attacks trigger it).",
+      compile(ctx, inst, api) {
+        api.shield({ bonus: 2 });
+        api.action({
+          id: `forceful-bash-${inst.uid}`, name: "Shield of the Cavalier: Forceful Bash", cost: "attack", tags: ["item", "melee"], target: { type: "creature", who: "enemy", range: 5 },
+          text: "One of the attacks of your Attack action: bash a target within 5 ft with the shield (Proficiency Bonus + Strength). On a hit: 2d6 + 2 + Strength Force damage, and you can push it 10 ft away; a creature your size or smaller can also be knocked Prone.",
+          validTarget: (b, a, t, from = a) => b.distance({ ...a, x: from.x, y: from.y }, t) <= 5 ? true : "Out of reach",
+          async run(b, a, sel) {
+            const t = sel.targets[0], str = R().abilityMod(a, "str");
+            await b.attack({ attacker: a, target: t, source: this, mode: "melee", bonus: a.prof + str, damage: `2d6+${2 + str}`, damageType: "force", isWeapon: false, attackAction: true,
+              onHit: async (bb, aa, tt) => {
+                const push = await bb.ask(aa, { title: "Forceful Bash", text: `Push ${tt.name} 10 ft away?`, options: [{ id: "yes", label: "Push", primary: true }, { id: "no", label: "Don't" }], ai: () => "yes" });
+                if (push === "yes") await bb.push(aa, tt, 10);
+                if (!tt.dead && (tt.size ?? 1) <= (aa.size ?? 1) && !R().hasEffect(tt, "prone")) {
+                  const down = await bb.ask(aa, { title: "Forceful Bash", text: `Knock ${tt.name} Prone?`, options: [{ id: "yes", label: "Knock it down", primary: true }, { id: "no", label: "Don't" }], ai: () => "yes" });
+                  if (down === "yes") { bb.addEffect(tt, "prone", { source: aa }); bb.log(`${tt.name} is knocked down.`, { actor: aa }); }
+                }
+              } });
+          },
+          estimate: (b, a, sel) => { const t = sel.targets?.[0]; return t ? b.hitChance?.(a, t, a.prof + R().abilityMod(a, "str")) * (9 + R().abilityMod(a, "str")) || 6 : 0; }
+        });
+        api.action({
+          id: `protective-field-${inst.uid}`, name: "Shield of the Cavalier: Protective Field", cost: "reaction", trigger: "attackDeclared", resource: api.resource(1, "Protective Field", "field"),
+          tags: ["item", "reaction"], target: { type: "none" },
+          text: "Reaction, once a day, when you or an ally you can see within 5 ft is targeted by an attack: a 5-foot Emanation of force rises around you (Concentration, up to 1 minute). The attack fails; nothing passes into or out of the field, and no attack or effect crosses it.",
+          relevant: (b, me, info) => !me.concentration && b.hostile(me, info.attacker) && (info.target === me || (!b.hostile(me, info.target) && b.distance(me, info.target) <= 5 && Arena.Vision.canSee(b, me, info.target))),
+          prompt: (b, me, info) => `${info.attacker.name} attacks ${info.target === me ? "you" : info.target.name}. Raise the Protective Field (Concentration)?`,
+          aiWants: (b, me, info) => info.target.hp < info.target.maxHp * 0.5,
+          async react(b, me, info) {
+            const zone = b.addZone({ owner: me, x: me.x, y: me.y, z: me.z || 0, radius: 5, name: "Protective Field", affectsAll: true, enter: false, endTurn: false, concentration: true,
+              barrier: true, globe: 9, globeBoth: true, noTeleportAcross: true, blocksEntry: () => true, blocksExit: () => true });
+            for (const o of b.combatants) {
+              if (o.dead || o === me || !b.inZone(zone, o)) continue;
+
+              if (G().footprint(o.x, o.y, o.size || 1).some(cell => !b.inZone(zone, { x: cell.x, y: cell.y, z: o.z, size: 1 }))) {
+                const spot = squareOutside(b, zone, o);
+                if (spot) { o.x = spot.x; o.y = spot.y; b.log(`${o.name} is pushed out of the field.`, { actor: me }); }
+              }
+            }
+            b.startConcentration(me, "Protective Field", []);
+            if (b.inZone(zone, info.target)) info.ctx.lost = "Protective Field";
+            b.log(`${me.name} raises the Shield of the Cavalier: a field of force springs up.`, { actor: me });
+            b.changed();
+          },
+          async run() {}
+        });
+      }
+    },
+    "berserker-axe": {
+      arena: "full", missing: undefined, base: { kind: "weapon", filter: w => ["battleaxe", "greataxe", "halberd"].includes(w.id) },
+      compile(ctx, inst, api) { api.weapon({ bonus: 1 }); ctx.hpBonus = (ctx.hpBonus || 0) + ctx.totalLevel; },
+
+      attackerMods(ctx) { const w = ctx.action?.weapon; if (w && w.item !== "berserker-axe") ctx.dis("Berserker Axe's curse"); },
+      async onDamaged(battle, c, dealt, opts) {
+        if (!opts?.attacker || opts.attacker === c || c.dead || R().hasEffect(c, "berserk")) return;
+        const s = await battle.savingThrow(c, "wis", 15, { label: "Berserker Axe's curse", by: opts.attacker });
+        if (!s.success) { battle.addEffect(c, "berserk", { source: c }); battle.log(`${c.name} goes berserk!`, { actor: c }); }
+      }
+    },
+    "demon-armor": {
+      arena: "full", missing: undefined, base: { kind: "armor", filter: a => a.cat !== "shield" },
+      compile(ctx, inst, api) { api.armor({ bonus: 1 }); ctx.unarmedOptions.push({ damage: "1d8", ability: "str", text: "Demon Armor claws", type: "slashing", attackBonusExtra: 1, damageBonus: 1 }); },
+      attackerMods(ctx) { if (isType(ctx.target, "demon")) ctx.dis("Demon Armor's curse"); },
+      saveMods(ctx) { if (ctx.by && isType(ctx.by, "demon")) ctx.dis("Demon Armor's curse"); }
+    },
+    "shield-of-missile-attraction": {
+      arena: "full", missing: undefined,
+      compile(ctx, inst, api) {
+        api.shield({});
+        api.action({
+          id: `missile-attraction-${inst.uid}`, name: "Shield of Missile Attraction (curse)", cost: "reaction", trigger: "rangedAttackAimed", noReactionCost: true, automatic: true,
+          tags: ["item", "reaction"], target: { type: "none" },
+          text: "Curse: whenever an attack with a Ranged weapon targets a creature within 10 ft of you, you become the target instead.",
+          relevant: (b, me, info) => info.opts?.isWeapon && info.target !== me && b.distance(me, info.target) <= 10,
+          prompt: () => "",
+          async react(b, me, info) { b.log(`${me.name}'s cursed shield draws the shot aimed at ${info.target.name}.`, { actor: me }); info.target = me; },
+          async run() {}
+        });
+      },
+      reduceIncoming(battle, c, info) {
+        if (!(info.fromAttack && info.isWeapon && info.attackMode === "ranged")) return;
+        for (const t of Object.keys(info.byType)) info.byType[t] = Math.floor(info.byType[t] / 2);
+        battle.log(`${c.name}'s shield pulls the missile in and blunts it (Resistance).`, { actor: c });
+      }
+    },
+    "oathbow": {
+      arena: "partial", missing: "Advantage, no long-range Disadvantage and ignoring cover apply to every shot, not only at the sworn enemy; you're assumed to have the oath ready (no dawn timing).",
+      base: { kind: "weapon", filter: w => ["longbow", "shortbow"].includes(w.id) },
+      compile(ctx, inst, api) { api.weapon({ longRangeOk: true }); },
+      attackerMods(ctx) {
+        const sworn = ctx.target?.effects?.some(e => e.key === "swornEnemy" && e.sourceId === ctx.attacker.id);
+        if (ctx.action?.weapon?.item === "oathbow" && sworn) ctx.adv("Sworn enemy");
+
+        if (ctx.action?.weapon && ctx.action.weapon.item !== "oathbow" && ctx.attacker._battle?.combatants.some(c => !c.dead && c.effects.some(e => e.key === "swornEnemy" && e.sourceId === ctx.attacker.id))) ctx.dis("Oathbow: your sworn enemy lives");
+      },
+      async onAttackHit(h) {
+        if (!withItem(h, "oathbow")) return;
+        const sworn = h.battle.combatants.find(c => !c.dead && c.effects.some(e => e.key === "swornEnemy" && e.sourceId === h.attacker.id));
+        if (sworn === h.target) h.extraDamage.push({ expr: "3d6", type: "piercing", label: "Oathbow" });
+
+        else if (!sworn && !h.attacker._oathSworn) { h.attacker._oathSworn = true; h.battle.addEffect(h.target, "swornEnemy", { source: h.attacker }); h.battle.log(`${h.target.name} becomes ${h.attacker.name}'s sworn enemy.`, { actor: h.attacker }); }
+      }
+    },
+    "trident-of-fish-command": {
+      arena: "full", missing: undefined, base: { kind: "weapon", fixed: "trident" },
+      compile(ctx, inst, api) { api.weapon({}); api.resource(3, "Trident of Fish Command charges"); api.spell("dominate-beast", { cost: 1, dc: 15, targetFilter: swimmingBeast }); }
+    },
+    "ring-of-animal-influence": {
+      arena: "partial", missing: "Speak with Animals.",
+      compile(ctx, inst, api) {
+        api.resource(3, "Ring of Animal Influence charges");
+        api.spell("animal-friendship", { cost: 1, dc: 13 });
+        api.spell("fear", { cost: 1, dc: 13, targetFilter: t => isType(t, "beast") || "Only Beasts", label: "Fear, Beasts only (Ring of Animal Influence, 1 charge)" });
+      }
+    },
+    "cloak-of-elvenkind": {
+      arena: "full", missing: undefined, compile() {}, hardToPerceive: true,
+      checkMods(ctx) { if (ctx.skill === "stealth") ctx.adv("Cloak of Elvenkind"); }
+    },
+    "cloak-of-the-bat": {
+      arena: "partial", missing: "The Bat form (Polymorph into a Bat).",
+      compile() {},
+      checkMods(ctx) { if (ctx.skill === "stealth") ctx.adv("Cloak of the Bat"); },
+      onBattleStart(b, c) { b.addEffect(c, "batCloak", { source: c }); }
+    },
+    "quarterstaff-of-the-acrobat": {
+      arena: "partial", missing: "The light, and the rod and pole forms.", base: { kind: "weapon", fixed: "quarterstaff" },
+      compile(ctx, inst, api) {
+        api.weapon({ bonus: 2 });
+        api.weapon({ bonus: 2, thrown: [30, 120], nameSuffix: "thrown, flies back" });
+        const key = api.resource(1, "Quarterstaff of the Acrobat (deflection)");
+        api.action({ id: `deflect-${inst.uid}`, name: "Attack Deflection", cost: "reaction", trigger: "hitByAttack", resource: key, tags: ["item", "reaction"], target: { type: "none" },
+          text: "Reaction when hit by an attack: twirl the staff for +5 AC against it. Once per fight.",
+          relevant: (b, me, info) => info.total < R().ac(me) + 5,
+          prompt: (b, me, info) => `${info.attacker.name} hits you (${info.total} vs AC ${R().ac(me)}). Twirl the staff for +5 AC?`,
+          aiWants: () => true,
+          async react(b, me, info) {
+            const e = b.addEffect(me, "acrobatDeflect", { source: me });
+            (info.afterResolve = info.afterResolve || []).push(async () => b.removeEffect(me, e));
+            b.log(`${me.name} twirls the quarterstaff to deflect the blow.`, { actor: me, kind: "save" });
+          },
+          async run() {} });
+      },
+      checkMods(ctx) { if (ctx.skill === "acrobatics") ctx.adv("Quarterstaff of the Acrobat"); }
+    },
+    "iron-bands": {
+      arena: "full", missing: undefined,
+      compile(ctx, inst, api) {
+        const key = api.resource(1, "Iron Bands");
+        const held = (b, a) => b.combatants.find(c => !c.dead && c.effects.some(e => e.key === "restrained" && e.sourceId === a.id && e.data.name === "Iron Bands"));
+        api.action({ id: `iron-bands-${inst.uid}`, name: "Iron Bands", cost: "action", resource: key, tags: ["item", "ranged"], target: { type: "creature", who: "enemy", range: 60 },
+          text: "Magic action: throw it at a Huge or smaller creature within 60 ft (ranged attack, Dex + Proficiency Bonus). On a hit it's Restrained until you release it (Bonus Action) or someone breaks the bands (an action, DC 20 Strength (Athletics); a creature that fails can't try again today). Once a day.",
+          validTarget: (b, a, t, from = a) => t.size > 3 ? "Too big" : b.distance({ ...a, x: from.x, y: from.y }, t) <= 60 ? true : "Out of range",
+          attackBonus: a => R().abilityMod(a, "dex") + a.prof,
+          async run(b, a, sel) {
+            const t = sel.targets[0];
+            await b.attack({ attacker: a, target: t, source: this, mode: "ranged", bonus: this.attackBonus(a), damage: "0", damageType: "bludgeoning",
+              onHit: async (bb, aa, tt) => { bb.addEffect(tt, "restrained", { source: aa, data: { name: "Iron Bands", escape: [{ ability: "str", skill: "athletics", dc: 20, label: "Break the iron bands", others: true, oneTry: true }] } }); bb.log(`Iron bands wrap around ${tt.name}!`, { actor: aa }); } });
+          },
+          estimate: (b, a, sel) => R().hasEffect(sel.targets[0], "restrained") ? 0 : 8 });
+        api.action({ id: `iron-bands-release-${inst.uid}`, name: "Iron Bands: release", cost: "bonus", tags: ["item"], target: { type: "none" },
+          text: "Bonus Action: speak the command word; the bands let go and turn back into a sphere.",
+          usable: (b, a) => held(b, a) ? true : "The bands hold no one",
+          async run(b, a) { const t = held(b, a); if (!t) return; for (const e of t.effects.filter(e => e.key === "restrained" && e.sourceId === a.id && e.data.name === "Iron Bands")) b.removeEffect(t, e); b.log(`${a.name} releases ${t.name} from the iron bands.`, { actor: a }); },
+          estimate: () => 0 });
+      }
+    },
+    "rope-of-entanglement": {
+      arena: "partial", missing: "Attacking the rope itself (AC 20, 20 HP).",
+      compile(ctx, inst, api) {
+        const held = (b, a) => b.combatants.find(c => !c.dead && c.effects.some(e => e.key === "restrained" && e.sourceId === a.id && e.data.name === "Rope of Entanglement"));
+        api.action({ id: `rope-${inst.uid}`, name: "Rope of Entanglement", cost: "action", tags: ["item"], target: { type: "creature", who: "enemy", range: 20 },
+          text: "Magic action: a creature within 20 ft makes a DC 15 Dexterity save or is Restrained (it escapes with an action and a DC 15 Strength (Athletics) or Dexterity (Acrobatics) check). A Bonus Action recalls the rope.",
+          validTarget: (b, a, t, from = a) => b.distance({ ...a, x: from.x, y: from.y }, t) <= 20 ? true : "Out of range",
+          usable: (b, a) => held(b, a) ? "The rope already holds someone" : true,
+          async run(b, a, sel) {
+            const t = sel.targets[0];
+            b.log(`${a.name}'s rope darts toward ${t.name}.`, { actor: a });
+            const s = await b.savingThrow(t, "dex", 15, { label: "Rope of Entanglement", by: a, against: "restrained" });
+            if (!s.success) b.addEffect(t, "restrained", { source: a, data: { name: "Rope of Entanglement", escape: [{ ability: "str", skill: "athletics", dc: 15, label: "Break free" }, { ability: "dex", skill: "acrobatics", dc: 15, label: "Wriggle free" }] } });
+          },
+          estimate: (b, a, sel) => R().hasEffect(sel.targets[0], "restrained") ? 0 : b.failChance(sel.targets[0], "dex", 15) * 8 });
+        api.action({ id: `rope-recall-${inst.uid}`, name: "Rope of Entanglement: recall", cost: "bonus", tags: ["item"], target: { type: "none" },
+          text: "Bonus Action: repeat the command; the rope lets go and coils back into your hand.",
+          usable: (b, a) => held(b, a) ? true : "The rope holds no one",
+          async run(b, a) { const t = held(b, a); if (!t) return; for (const e of t.effects.filter(e => e.key === "restrained" && e.sourceId === a.id && e.data.name === "Rope of Entanglement")) b.removeEffect(t, e); b.log(`${a.name}'s rope lets go of ${t.name} and coils back.`, { actor: a }); },
+          estimate: () => 0 });
+      }
     }
   };
 
-  const HOOKS = ["onAttackHit", "attackerMods", "targetMods", "saveMods", "initiativeMods", "onTurnStart", "onBattleStart"];
+  const HOOKS = ["onAttackHit", "attackerMods", "targetMods", "saveMods", "checkMods", "initiativeMods", "onTurnStart", "onBattleStart", "onDamaged", "reduceIncoming", "hardToPerceive"];
   for (const [id, r] of Object.entries(RULES)) {
     const def = I.byId[id];
     if (!def) continue;

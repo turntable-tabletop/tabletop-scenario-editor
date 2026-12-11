@@ -395,6 +395,8 @@
     }
 
     if (target !== actor && action.tags?.includes("spell") && R().effectDefs(actor).some(x => x.def.selfSpellsOnly)) return "Only on yourself right now";
+
+    if (action.castWith?.targetFilter) { const f = action.castWith.targetFilter(target); if (f !== true) return f || "Not a valid target"; }
     const who = action.target?.who;
     if (who === "enemy" && !battle.hostile(actor, target)) return "Not an enemy";
     if (who === "ally" && battle.hostile(actor, target)) return "Not an ally";

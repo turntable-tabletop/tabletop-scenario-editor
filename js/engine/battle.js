@@ -102,9 +102,11 @@
 
         id: `escape-${e.key}-${i}`, name: `${x.label || "Escape"} (${name})`, cost: x.cost || "action", tags: ["basic", "escape", ...(x.ability === "int" ? ["study"] : [])], target: { type: "none" },
         text: `${R().ABILITY_NAMES[x.ability]} (${R().SKILL_NAMES[x.skill || defaultSkill(x.ability)]}) check, DC ${x.dc}: free yourself.`,
+
+        usable: (battle, actor) => x.oneTry && e.data.failedBy?.includes(actor.id) ? "Already failed: no more tries today" : true,
         run: async (battle, actor) => {
           const r = await battle.abilityCheck(actor, x.ability, x.dc, { skill: x.skill || defaultSkill(x.ability), label: `${x.label || "Escape"} (${name})` });
-          if (!r.success) return;
+          if (!r.success) { if (x.oneTry) (e.data.failedBy = e.data.failedBy || []).push(actor.id); return; }
           battle.breakFree(actor, e);
           battle.log(`${actor.name} breaks free of the ${name}.`, { actor });
         },
@@ -1438,7 +1440,8 @@
         if (!able(action) || !this.canAffordReaction(c, action)) continue;
         if (this.needsVoice(action) && this.silenced(c)) continue;
         if (action.relevant && !action.relevant(this, c, info)) continue;
-        const choice = await this.ask(c, {
+
+        const choice = action.automatic ? "yes" : await this.ask(c, {
           title: action.name,
           text: action.prompt(this, c, info),
           options: [{ id: "yes", label: `Use ${action.name}`, primary: true }, { id: "no", label: "Don't" }],
@@ -1629,6 +1632,8 @@
 
       for (const { owner, effect } of R().hookSources(attacker)) if (owner.beforeAttackRoll) await owner.beforeAttackRoll(this, attacker, ctx, effect);
       await this.offerNearby("attackDeclared", { attacker, target, ctx }, [attacker]);
+
+      if (ctx.lost) { this.log(`${attacker.name}'s attack on ${target.name} is stopped (${ctx.lost}).`, { actor: attacker }); return { hit: false, crit: false, lost: true }; }
       ctx.rollMode = this.modeOf(ctx);
 
       const roll = ctx.fixedD20 ? { value: ctx.fixedD20, rolls: [ctx.fixedD20], mode: "fixed" } : this.rollD20(attacker, ctx.rollMode);

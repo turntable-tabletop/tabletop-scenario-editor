@@ -96,8 +96,8 @@
         if (!list.length) return;
         battle.log(`${actor.name} searches for hidden enemies.`, { actor });
 
-        const dim = list.filter(h => V().clarity(battle, actor, h, { ignoreHidden: true }) === "light");
-        for (const [group, dis] of [[list.filter(h => !dim.includes(h)), null], [dim, "Lightly Obscured"]]) {
+        const dim = list.filter(h => V().clarity(battle, actor, h, { ignoreHidden: true }) === "light" || h.features?.some(f => f.hardToPerceive));
+        for (const [group, dis] of [[list.filter(h => !dim.includes(h)), null], [dim, "Lightly Obscured or hard to perceive"]]) {
           if (!group.length) continue;
           const check = await battle.abilityCheck(actor, "wis", Math.min(...group.map(hiddenDc)), { skill: "perception", label: "Search", dis });
           for (const h of group) if (check.total >= hiddenDc(h)) reveal(battle, h, `${actor.name} finds it`);
