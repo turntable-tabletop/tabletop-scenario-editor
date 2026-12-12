@@ -219,7 +219,10 @@
     return d;
   }
 
-  function add(defs) { Object.assign(catalog, defs); }
+  function add(defs) {
+    for (const k of Object.keys(defs)) if (catalog[k] && catalog[k] !== defs[k]) console.warn(`Effect "${k}" is defined twice; the later definition wins.`);
+    Object.assign(catalog, defs);
+  }
 
   Arena.Effects = { catalog, def, add };
 })();

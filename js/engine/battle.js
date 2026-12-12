@@ -799,6 +799,8 @@
       const offUid = action.itemUid || action.weapon?.itemUid;
       if (offUid && actor._itemOff?.[offUid]) return actor._itemOff[offUid].reason;
 
+      for (const { def, effect } of R().effectDefs(actor)) { const why = def.blocksAction?.(action, effect); if (why) return why; }
+
       if (t.surgeActions && action.tags?.includes("spell") && this.costOf(actor, action, opts) === "action" && t.magicActionUsed && t.actionsLeft <= t.surgeActions) return "Action Surge's extra action can't be a Magic action";
       if (action.tags?.includes("spell") && R().effectDefs(actor).some(x => x.def.blocksSpells === true || (x.def.blocksSpells === "leveled" && action.level > 0))) return action.level > 0 && !R().effectDefs(actor).some(x => x.def.blocksSpells === true) ? "Only cantrips right now" : "Can't cast spells right now";
       if ((action.tags?.includes("attack") || action.weapon) && R().effectDefs(actor).some(x => x.def.noAttacks)) return "Can't attack right now";

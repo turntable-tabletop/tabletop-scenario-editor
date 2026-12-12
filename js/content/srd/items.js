@@ -54,7 +54,6 @@
     },
     swornEnemy: { name: "Sworn Enemy", tone: "bad", text: "The Oathbow's wielder has Advantage on ranged attacks against it, and deals +3d6 Piercing damage." },
     defenderAc: { name: "Defender", tone: "good", acBonus: (c, e) => e.data.ac || 0, text: "Part of the Defender's bonus moved to AC." },
-    deafened: { name: "Deafened", tone: "bad", condition: true, text: "Can't hear. (No arena effect beyond the condition.)" },
 
     itemLost: {
       name: "Item lost", tone: "bad", label: e => `Lost: ${Object.values(e.data.items || {}).map(x => x.name).join(", ")}`,

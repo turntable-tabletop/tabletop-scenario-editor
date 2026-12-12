@@ -147,10 +147,6 @@
       attackerMods(ctx) { ctx.dis("attacker is Blinded"); },
       targetMods(ctx) { ctx.adv("target is Blinded"); }
     },
-    deafened: {
-      name: "Deafened", tone: "bad", condition: true,
-      text: "Can't hear. (Nothing in the arena needs hearing yet.)"
-    },
     cloudkillDrift: {
       name: "Cloudkill", tone: "good",
       text: "The poison cloud drifts 10 ft away from you at the start of each of your turns.",

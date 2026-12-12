@@ -127,7 +127,8 @@
           extraOnAdvantage: o.extraOnAdvantage,
           extraDamage: o.extraDamage,
           altDamage: o.altDamage,
-          onHit: o.onHit
+          onHit: o.onHit,
+          onMiss: o.onMiss
         });
       },
       estimate(battle, actor, sel, from) {
