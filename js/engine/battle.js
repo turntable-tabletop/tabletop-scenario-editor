@@ -1775,6 +1775,8 @@
       const byType = {};
       for (const p of rolled) byType[p.type] = (byType[p.type] || 0) + p.roll.total;
       for (const f of flat) byType[f.type] = (byType[f.type] || 0) + f.value;
+
+      for (const f of flat) if (f.floor1 && byType[f.type] < 1) byType[f.type] = 1;
       if (half) for (const k in byType) byType[k] = Math.floor(byType[k] / 2);
       const detail = rolled.map(p => `${p.label ? p.label + ": " : ""}${p.roll.text}${crit ? " (crit)" : ""} ${p.type}${p.note}`).join(" + ")
         + flat.map(f => ` + ${f.label} ${f.value} ${f.type}`).join("") + (half ? " → halved" : "");
@@ -2004,6 +2006,8 @@
         const ends = o.effects.filter(e => Arena.Effects.def(e.key).endsOnAllyDamaged);
         if (ends.length && Arena.Vision.canSee(this, o, target)) for (const e of ends) { this.removeEffect(o, e); this.log(`${o.name} sees ${target.name} hurt and snaps out of its calm.`, { actor: o }); }
       }
+
+      if (taken > 0 && attacker && attacker !== target && !attacker.dead) for (const e of attacker.effects.filter(e => Arena.Effects.def(e.key).endsOnAttack)) this.removeEffect(attacker, e);
       if (dmg > 0) target.tookDamageThisRound = this.round;
       if (dmg > 0) (target._damageTypes = target._damageTypes || new Set()).add(type);
 
@@ -2309,11 +2313,40 @@
 
     reduceAbility(c, ability, amount, source = null) {
       if (!amount || c.dead) return;
-      c.abilities[ability] = Math.max(0, (c.abilities[ability] || 0) - amount);
+      const before = c.abilities[ability] || 0;
+      c.abilities[ability] = Math.max(0, before - amount);
+      (c._abilityLost = c._abilityLost || {})[ability] = (c._abilityLost[ability] || 0) + before - c.abilities[ability];
       this.log(`${c.name}'s ${R().ABILITY_NAMES[ability]} drops by ${amount} to ${c.abilities[ability]}.`, { actor: source || c });
       if (c.abilities[ability] === 0) { this.kill(c, `${c.name} dies as its ${R().ABILITY_NAMES[ability]} reaches 0.`); return; }
       if (R().overloaded(c) && c._wasOverloaded !== true) this.log(`${c.name} can no longer bear its load: Speed 5 ft.`, { actor: c });
       c._wasOverloaded = R().overloaded(c);
+      this.changed();
+    }
+
+    restoreAbility(c, ability) {
+      const n = c._abilityLost?.[ability] || 0;
+      if (!n) return;
+      c.abilities[ability] += n;
+      delete c._abilityLost[ability];
+      c._wasOverloaded = R().overloaded(c);
+      this.log(`${c.name}'s ${R().ABILITY_NAMES[ability]} is restored to ${c.abilities[ability]}.`, { actor: c });
+      this.changed();
+    }
+
+    reduceMaxHp(c, amount, source = null) {
+      const n = Math.min(amount, c.maxHp - 1);
+      if (!(n > 0)) return 0;
+      c.maxHp -= n; c.hp = Math.min(c.hp, c.maxHp);
+      c._maxHpLost = (c._maxHpLost || 0) + n;
+      this.changed();
+      return n;
+    }
+
+    restoreMaxHp(c) {
+      const n = c._maxHpLost || 0;
+      if (!n) return;
+      c.maxHp += n; c._maxHpLost = 0;
+      this.log(`${c.name}'s Hit Point maximum is restored (+${n}).`, { actor: c });
       this.changed();
     }
 

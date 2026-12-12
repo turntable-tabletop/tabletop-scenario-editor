@@ -1471,7 +1471,7 @@
     },
     invisibleSpell: {
       name: "Invisible", tone: "good", condition: true, conditionKey: "invisible", endsOnAttack: true,
-      text: "Invisible until it attacks or casts a spell: its attacks have Advantage, attacks against it have Disadvantage.",
+      text: "Invisible until it makes an attack roll, deals damage or casts a spell: its attacks have Advantage, attacks against it have Disadvantage.",
       attackerMods(ctx) { ctx.adv("attacker is Invisible"); },
       targetMods(ctx) { ctx.dis("target is Invisible"); }
     },

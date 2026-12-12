@@ -106,7 +106,7 @@
       o.onHit = async (battle, src, target, result) => {
         const n = target._lastDamageByType?.[e.drain] || 0;
         if (n > 0) {
-          target.maxHp = Math.max(1, target.maxHp - n); target.hp = Math.min(target.hp, target.maxHp);
+          battle.reduceMaxHp(target, n, src);
           battle.log(`${target.name}'s Hit Point maximum drops by ${n}.`, { actor: src });
           battle.heal(src, n, e.name);
         }

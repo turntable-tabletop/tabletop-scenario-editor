@@ -680,7 +680,7 @@
       spellcasting,
 
       hitDice: { die: Math.max(...entries.map(e => Arena.Classes.get(e.id).hitDie)), count: totalLevel },
-      wearsArmor: !!armor, heavyArmor: heavy, shieldBonus: build.shield ? 2 : 0, noArmorNoShield: !armor && !build.shield,
+      wearsArmor: !!armor, heavyArmor: heavy, metalArmor: !!armor && (heavy || (armor.cat === "medium" && armor.id !== "hide-armor")), shieldBonus: build.shield ? 2 : 0, noArmorNoShield: !armor && !build.shield,
       color: build.color || first.color,
       art: build.art || null,
 

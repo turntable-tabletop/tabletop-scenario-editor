@@ -219,7 +219,7 @@
     saveSpell({
       name: "Harm", level: 6, range: 60, ability: "con", damage: "14d6", type: "necrotic", half: true,
       text: "A creature within 60 ft makes a Constitution save: 14d6 Necrotic damage, half on a success. On a failure its hit point maximum drops by the damage (not below 1).",
-      onFail: async (b, a, t) => { t.maxHp = Math.max(1, t.maxHp - (t._lastDamage || 0)); t.hp = Math.min(t.hp, t.maxHp); b.changed(); }
+      onFail: async (b, a, t) => { b.reduceMaxHp(t, t._lastDamage || 0, a); }
     }),
     saveSpell({
       name: "Circle of Death", level: 6, ability: "con", damage: "8d8", type: "necrotic", half: true, upcastDice: 2,

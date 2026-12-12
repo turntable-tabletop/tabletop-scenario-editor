@@ -104,7 +104,9 @@
     if (S.tremorsense >= d && grounded(v) && grounded(t)) return yes("Tremorsense");
     if (viewer.effects && isBlinded(viewer)) return no("Blinded");
     if (!los) return no("no line of sight");
-    if (target.effects && isInvisible(target, ignoreHidden) && !(S.truesight >= d) && !R().seesInvisible(viewer, d)) return no(isInvisible(target, true) ? "Invisible" : "Hidden");
+
+    const known = target.effects && R().effectDefs(target).some(({ def, effect }) => def.knownToSource && effect.sourceId === viewer.id);
+    if (target.effects && !known && isInvisible(target, ignoreHidden) && !(S.truesight >= d) && !R().seesInvisible(viewer, d)) return no(isInvisible(target, true) ? "Invisible" : "Hidden");
     if (simple(battle)) return yes("in plain sight");
 
     const zones = visionZones(battle);

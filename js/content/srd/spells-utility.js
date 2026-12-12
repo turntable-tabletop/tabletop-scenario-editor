@@ -32,7 +32,7 @@
   }
 
   function hasMetal(c) {
-    if (c.kind === "hero") return !!c.template.wearsArmor || c.actions.some(a => a.weapon && !a.weapon.unarmed && !/club|quarterstaff|sling|bow|dart|net|whip|blowgun/i.test(a.weapon.name));
+    if (c.kind === "hero") return !!c.template.metalArmor || c.actions.some(a => a.weapon && !a.weapon.unarmed && !/club|quarterstaff|sling|bow|dart|net|whip|blowgun/i.test(a.weapon.name));
 
     return c.actions.some(a => /sword|axe|mace|spear|pike|halberd|glaive|dagger|scimitar|rapier|trident|morningstar|flail|hammer|lance|javelin|sickle|scythe/i.test(a.name));
   }
@@ -50,7 +50,10 @@
       grantsActions: (e) => [{
         id: "heat-metal-again", name: "Heat Metal: burn again", cost: "bonus", tags: ["spell-sustain"], target: { type: "none" },
         text: "The heated object deals its damage again.",
-        usable: (b, a) => { const t = b.byId(e.data.targetId); return t && !t.dead && b.distance(a, t) <= 60 ? true : "The target is out of range"; },
+        usable: (b, a) => {
+          if (a.turn?.heatMetalCast) return "Only on your later turns";
+          const t = b.byId(e.data.targetId); return t && !t.dead && b.distance(a, t) <= 60 ? true : "The target is out of range";
+        },
         async run(battle, actor) { await heatMetal(battle, actor, battle.byId(e.data.targetId), e.data.dice, e.data.dc); },
         estimate: () => 8
       }]
@@ -68,7 +71,7 @@
       text: "One size smaller, Disadvantage on Strength checks and saves, weapon attacks deal 1d4 less damage (minimum 1).",
       saveMods(ctx) { if (ctx.ability === "str") ctx.dis("Reduced"); },
       checkMods(ctx) { if (ctx.ability === "str") ctx.dis("Reduced"); },
-      onAttackHit(h) { if (h.opts.isWeapon || h.opts.isUnarmed) h.flatDamage.push({ value: -D().roll("1d4").total, type: h.main.type, label: "Reduce" }); },
+      onAttackHit(h) { if (h.opts.isWeapon || h.opts.isUnarmed) h.flatDamage.push({ value: -D().roll("1d4").total, type: h.main.type, label: "Reduce", floor1: true }); },
       onRemove(battle, c, e) { battle.resize(c, e.data.oldSize); }
     },
     flying: {
@@ -126,7 +129,7 @@
     },
     sanctuary: {
       name: "Sanctuary", tone: "good",
-      text: "A creature that attacks it or aims a damaging spell at it (not an area) must make a Wisdom save first, or the attack or spell is lost. Ends if it attacks, casts a spell that affects an enemy, or deals damage.",
+      text: "A creature that attacks it or aims a damaging spell at it (not an area) must make a Wisdom save first, or the attack or spell is lost. Ends if it makes an attack roll, casts a spell, or deals damage.",
       wardsSpells: true,
       async beforeTargeted(battle, attacker, target, e) {
         if (!battle.hostile(attacker, target)) return true;
@@ -147,6 +150,15 @@
       attackerMods(ctx) { ctx.dis("attacker is Blinded"); },
       targetMods(ctx) { ctx.adv("target is Blinded"); }
     },
+
+    mindSpiked: {
+      name: "Mind Spike", tone: "bad", knownToSource: true,
+      text: "The caster always knows where it is: it can't hide from the caster, and being Invisible gives it nothing against the caster."
+    },
+    deafened: {
+      name: "Deafened", tone: "bad", condition: true,
+      text: "Can't hear. (Nothing in the arena needs hearing yet.)"
+    },
     cloudkillDrift: {
       name: "Cloudkill", tone: "good",
       text: "The poison cloud drifts 10 ft away from you at the start of each of your turns.",
@@ -165,6 +177,20 @@
     }
   });
 
+  function restorations(t) {
+    const out = [], key = e => Arena.Effects.def(e.key).conditionKey || e.key;
+    for (const k of ["petrified", "charmed"]) {
+      const e = t.effects.find(x => key(x) === k);
+      if (e) out.push({ id: k, label: `End ${Arena.Effects.def(e.key).name}`, apply: b => { b.removeEffect(t, e); b.log(`${t.name} is no longer ${Arena.Effects.def(e.key).name}.`, {}); } });
+    }
+    const curse = t.effects.find(e => Arena.Effects.def(e.key).curse);
+    if (curse) out.push({ id: "curse", label: `End a curse (${Arena.Effects.def(curse.key).name})`, apply: b => { b.removeEffect(t, curse); b.log(`${t.name} is freed of ${Arena.Effects.def(curse.key).name}.`, {}); } });
+    if (t._maxHpLost > 0) out.push({ id: "maxhp", label: `Restore its Hit Point maximum (+${t._maxHpLost})`, apply: b => b.restoreMaxHp(t) });
+    if (R().exhaustionLevel(t)) out.push({ id: "exhaustion", label: "Remove 1 Exhaustion level", apply: b => b.removeExhaustion(t, 1) });
+    for (const [ab, n] of Object.entries(t._abilityLost || {})) if (n > 0) out.push({ id: "ability-" + ab, label: `Restore its ${R().ABILITY_NAMES[ab]} (+${n})`, apply: b => b.restoreAbility(t, ab) });
+    return out;
+  }
+
   async function heatMetal(battle, actor, t, dice, dc) {
     const r = D().roll(dice);
     await battle.dealDamage(t, r.total, "fire", { attacker: actor, detail: `Heat Metal: ${r.text}`, source: Arena.Spells.byId["heat-metal"] });
@@ -175,7 +201,7 @@
 
   function cellZone(battle, actor, spell, sel, o) {
     const cells = spell.areaCells(battle, actor, sel.point);
-    return battle.addZone({ owner: actor, cells, name: spell.name, affectsAll: true, slows: true, concentration: !!o.concentration, endTurn: o.endTurn, startTurn: o.startTurn, onHit: o.onHit });
+    return battle.addZone({ owner: actor, cells, name: spell.name, affectsAll: true, slows: true, obscures: o.obscures, concentration: !!o.concentration, endTurn: o.endTurn, startTurn: o.startTurn, onHit: o.onHit });
   }
 
   const list = [
@@ -195,14 +221,14 @@
       estimate(battle, actor, sel) { return this.affected(battle, actor, sel).reduce((s, t) => s + (battle.hostile(actor, t) ? 3 * battle.failChance(t, "dex", this.casting(actor).dc) : -3), 0); }
     },
     {
-      ...base({ name: "Web", level: 2, concentration: true, text: "Concentration. Sticky webs fill a 20-foot cube within 60 ft: Difficult Terrain. A creature that starts its turn there or enters it makes a Dexterity save or is Restrained while it stays in the webs; it can use an action to try a Strength (Athletics) check against your spell save DC to break free." }),
+      ...base({ name: "Web", level: 2, concentration: true, text: "Concentration. Sticky webs fill a 20-foot cube within 60 ft: Difficult Terrain and Lightly Obscured. A creature that starts its turn there or enters it makes a Dexterity save or is Restrained while it stays in the webs; it can use an action to try a Strength (Athletics) check against your spell save DC to break free." }),
       ...areaMethods({ shape: "square", size: 20, range: 60 }),
       tags: ["spell", "concentration", "zone"],
       summary(actor) { return `DC ${this.casting(actor).dc} DEX · Restrained`; },
       async run(battle, actor, sel) {
         const dc = this.casting(actor).dc;
         const z = cellZone(battle, actor, this, sel, {
-          concentration: true, endTurn: false, startTurn: true,
+          concentration: true, endTurn: false, startTurn: true, obscures: "light",
           onHit: async (b, t) => {
             if (t.effects.some(e => e.key === "restrained" && e.data?.webZone === z.id)) return;
             const s = await b.savingThrow(t, "dex", dc, { label: "Web", against: "restrained", by: actor });
@@ -218,7 +244,7 @@
       estimate(battle, actor, sel) { return actor.concentration ? 0 : this.affected(battle, actor, sel).reduce((s, t) => s + (battle.hostile(actor, t) ? 5 * battle.failChance(t, "dex", this.casting(actor).dc) : -5), 0); }
     },
     {
-      ...base({ name: "Heat Metal", level: 2, concentration: true, text: "Concentration. A metal weapon or armor a creature within 60 ft holds or wears glows red-hot: 2d8 Fire damage now, and again each time you take a Bonus Action. After the damage, it makes a Constitution save or has Disadvantage on attack rolls and ability checks until the start of your next turn. +1d8 per slot level above 2nd. (Dropping a weapon isn't simulated, so it always counts as not dropped.)" }),
+      ...base({ name: "Heat Metal", level: 2, concentration: true, text: "Concentration. A metal weapon or a suit of Medium or Heavy metal armor a creature within 60 ft holds or wears glows red-hot: 2d8 Fire damage now, and again as a Bonus Action on each of your later turns. After the damage, it makes a Constitution save or has Disadvantage on attack rolls and ability checks until the start of your next turn. +1d8 per slot level above 2nd. (Dropping a weapon isn't simulated, so it always counts as not dropped.)" }),
       target: { type: "creature", who: "enemy", range: 60 },
       summary: () => "2d8 fire each turn, Disadvantage on a failed Con save",
       validTarget: (b, a, t, from) => !hasMetal(t) ? "No metal gear" : inRange(b, a, t, 60, from),
@@ -226,6 +252,7 @@
         const t = sel.targets[0], dice = `${(sel.slotLevel || 2)}d8`, dc = this.casting(actor).dc;
         battle.log(`${actor.name} casts Heat Metal on ${t.name}'s gear.`, { actor });
         const e = battle.addEffect(actor, "heatingMetal", { source: actor, data: { targetId: t.id, dice, dc } });
+        if (actor.turn) actor.turn.heatMetalCast = true;
         battle.startConcentration(actor, "Heat Metal", [{ target: actor, effect: e }]);
         await heatMetal(battle, actor, t, dice, dc);
       },
@@ -306,9 +333,9 @@
       }
     },
     buffSpell({
-      name: "Jump", level: 1, cost: "bonus", range: 5, effect: "jumping", value: 0.5,
+      name: "Jump", level: 1, cost: "bonus", range: 5, effect: "jumping", count: slot => slot, value: 0.5,
       summary: "Jump 30 ft for 10 ft of movement",
-      text: "Bonus Action, 1 minute. A willing creature you touch can, once on each of its turns, jump up to 30 ft by spending only 10 ft of movement (player characters: the Long Jump action).",
+      text: "Bonus Action, 1 minute. A willing creature you touch can, once on each of its turns, jump up to 30 ft by spending only 10 ft of movement (player characters: the Long Jump action). One more creature per slot level above 1st.",
       aiWhen: () => false
     }),
     {
@@ -333,7 +360,7 @@
         name: "Sanctuary", level: 1, cost: "bonus", range: 30, effect: "sanctuary", value: 2,
         data: (actor, slot, spell) => ({ dc: R().casting(actor, spell).dc }),
         summary: "Attackers must pass a Wisdom save",
-        text: "Bonus Action. A creature within 30 ft is warded for 1 minute: anyone who targets it with an attack must first make a Wisdom save, or the attack is lost. The same goes for a damaging spell aimed at it, like Magic Missile or Sacred Flame (areas of effect aren't stopped). It ends if the warded creature attacks or casts a spell.",
+        text: "Bonus Action. A creature within 30 ft is warded for 1 minute: anyone who targets it with an attack must first make a Wisdom save, or the attack is lost. The same goes for a damaging spell aimed at it, like Magic Missile or Sacred Flame (areas of effect aren't stopped). It ends if the warded creature makes an attack roll, casts a spell, or deals damage.",
         aiWhen: (b, a) => b.alliesOf(a, true).some(x => x.hp > 0 && R().isBloodied(x))
       })
     },
@@ -347,19 +374,21 @@
       estimate: (b, a, sel) => sel.targets.reduce((s, t) => s + (R().hasEffect(t, "poisoned") ? 6 : 0), 0)
     },
     {
-      ...base({ name: "Greater Restoration", level: 5, range: 5, text: "Touch a creature to remove 1 Exhaustion level or end one effect on it: Charmed, Petrified, a curse, or a reduction of its abilities or hit point maximum. (In the arena: Exhaustion, Charmed or Petrified.)" }),
+      ...base({ name: "Greater Restoration", level: 5, range: 5, text: "Touch a creature to remove one of these from it: 1 Exhaustion level, the Charmed or Petrified condition, a curse, a reduction of one ability score, or a reduction of its Hit Point maximum." }),
       tags: ["spell", "heal"],
       target: { type: "creature", who: "ally", range: 5 },
-      summary: () => "Removes 1 Exhaustion level, or ends Charmed or Petrified",
-      validTarget: (b, a, t, from) => !t.effects.some(e => ["charmed", "petrified", "exhaustion"].includes(Arena.Effects.def(e.key).conditionKey || e.key)) ? "Nothing to cure" : inRange(b, a, t, 5, from),
+      summary: () => "Ends Charmed, Petrified, a curse, 1 Exhaustion level or a drain",
+      validTarget(b, a, t, from) { return !restorations(t).length ? "Nothing to cure" : inRange(b, a, t, 5, from); },
       async run(battle, actor, sel) {
-        const t = sel.targets[0];
-        const e = t.effects.find(x => ["charmed", "petrified"].includes(Arena.Effects.def(x.key).conditionKey || x.key));
+        const t = sel.targets[0], opts = restorations(t);
+        if (!opts.length) return;
 
-        if (e) { battle.removeEffect(t, e); battle.log(`${actor.name} restores ${t.name}: no longer ${Arena.Effects.def(e.key).name}.`, { actor }); }
-        else if (R().exhaustionLevel(t)) battle.removeExhaustion(t, 1);
+        const id = opts.length === 1 ? opts[0].id : await battle.ask(actor, { title: "Greater Restoration", text: `What do you remove from ${t.name}?`, options: opts.map((o, i) => ({ id: o.id, label: o.label, primary: i === 0 })), ai: () => opts[0].id });
+        const pick = opts.find(o => o.id === id) || opts[0];
+        battle.log(`${actor.name} casts Greater Restoration on ${t.name}.`, { actor });
+        pick.apply(battle);
       },
-      estimate: () => 8
+      estimate: (b, a, sel) => restorations(sel.targets[0]).length ? 8 : 0
     },
     saveSpell({
       name: "Blindness/Deafness", level: 2, range: 120, ability: "con", count: slot => slot - 1,
@@ -368,7 +397,8 @@
     }),
     saveSpell({
       name: "Mind Spike", level: 2, range: 120, ability: "wis", damage: "3d8", type: "psychic", half: true, upcastDice: 1, concentration: true,
-      text: "Concentration. A creature within 120 ft makes a Wisdom save: 3d8 Psychic damage, half on a success; on a failure you always know where it is (it can't hide from you). +1d8 per slot level above 2nd."
+      condition: { key: "mindSpiked" }, conditionValue: 2,
+      text: "Concentration. A creature within 120 ft makes a Wisdom save: 3d8 Psychic damage, half on a success; on a failure you always know where it is (it can't hide from you, and being Invisible gives it nothing against you). +1d8 per slot level above 2nd."
     }),
     {
       ...base({ name: "Cloudkill", level: 5, concentration: true, text: "Concentration. A 20-foot-radius sphere of poison fog within 120 ft. A creature makes a Constitution save when the fog appears around it, when it enters it, or when it ends its turn there: 5d8 Poison damage, half on a success (once per turn). The fog drifts 10 ft away from you at the start of each of your turns. +1d8 per slot level above 5th." }),
