@@ -290,7 +290,9 @@
   const isDown = c => c.hp <= 0;
   const isAlive = c => !c.dead;
   const isActive = c => !c.dead && c.hp > 0;
-  const cannotHeal = c => effectDefs(c).some(x => x.def.noHealing) || (c.features || []).some(f => f.noHealing);
+
+  const cannotHeal = c => effectDefs(c).some(x => x.def.noHealing) || (c.features || []).some(f => f.noHealing) ||
+    !!c._battle?.combatants.some(o => o !== c && !o.dead && o.hp > 0 && (o.features || []).some(f => f.suppressesHealing && c._battle.distance(o, c) <= f.suppressesHealing));
   const isIncapacitated = c => !isActive(c) || effectDefs(c).some(x => x.def.incapacitated);
   const canReact = c => !isIncapacitated(c) && c.reactionAvailable && !c._timeFrozen && !effectDefs(c).some(x => x.def.noReactions);
   const isBloodied = c => c.hp > 0 && c.hp <= c.maxHp / 2;

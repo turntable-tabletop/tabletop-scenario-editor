@@ -263,7 +263,9 @@
           if (plan.move) {
 
             m.turn = { actionsLeft: 0, bonusLeft: 0, attacksLeft: 0, moved: Math.ceil(R().speed(m) / 2), dashFeet: 0, disengaged: false, used: {} };
-            await this.moveAlong(m, plan.move);
+
+            m._noOpportunityMove = !!plan.option.noOpportunity;
+            try { await this.moveAlong(m, plan.move); } finally { m._noOpportunityMove = false; }
             m.turn = null;
           }
           for (let i = 0; i < (plan.count || 1) && R().isActive(m); i++) {
@@ -1172,7 +1174,7 @@
     }
 
     opportunityProvokers(c, next) {
-      if (c.features.some(f => f.noOpportunityAttacks)) return [];
+      if (c.features.some(f => f.noOpportunityAttacks) || c._noOpportunityMove) return [];
       return this.enemiesOf(c).filter(e =>
         !(c.turn?.disengaged && (this.actingNow ? this.actingNow(c) : this.current() === c)) &&
         R().isActive(e) && R().canReact(e) && !R().effectDefs(e).some(x => x.def.noOpportunityAttacks) &&
@@ -2307,6 +2309,8 @@
 
       if (def.incapacitated && target.concentration && source !== target) this.endConcentration(target, `${def.name}`);
       target.effects.push(effect);
+
+      for (const f of target.features || []) f.onEffectAdded?.(this, target, effect);
       this.changed();
       return effect;
     }

@@ -155,10 +155,6 @@
       name: "Mind Spike", tone: "bad", knownToSource: true,
       text: "The caster always knows where it is: it can't hide from the caster, and being Invisible gives it nothing against the caster."
     },
-    deafened: {
-      name: "Deafened", tone: "bad", condition: true,
-      text: "Can't hear. (Nothing in the arena needs hearing yet.)"
-    },
     cloudkillDrift: {
       name: "Cloudkill", tone: "good",
       text: "The poison cloud drifts 10 ft away from you at the start of each of your turns.",
