@@ -107,7 +107,7 @@
     if (s.success) { battle.log(`${t.name} resists the telekinetic grip.`, { actor: t }); return; }
     const ends = battle.untilEndOfNextTurn(actor);
 
-    for (const x of [...t.effects]) if (x.sourceId === actor.id && x.data?.tk) battle.removeEffect(t, x);
+    for (const o of battle.combatants) for (const x of [...o.effects]) if (x.sourceId === actor.id && x.data?.tk) battle.removeEffect(o, x);
     const choice = await battle.ask(actor, {
       title: "Telekinesis", text: `Move ${t.name} up to 30 ft: lift it into the air, or move it to a square?`,
       options: [{ id: "up", label: "Lift it 30 ft", primary: true }, { id: "move", label: "Move it to a square" }, { id: "stay", label: "Just hold it" }],
@@ -167,9 +167,14 @@
       battle.log("Hailstones hammer down.", { actor });
       const roll = D().roll("2d6");
       for (const t of under) await battle.dealDamage(t, roll.total, "bludgeoning", { attacker: actor, detail: `Hail: ${roll.text}` });
-    } else if (r === 5) {
-      battle.log("Gusts and freezing rain lash the area: it's Difficult Terrain and Heavily Obscured, and no ranged weapon attack can be made in it.", { actor });
-      Object.assign(z, { slows: true, groundOnly: true, obscures: "heavy", blocksMissiles: true });
+    } else if (r >= 5 && r <= 10) {
+
+      if (r === 5) {
+        battle.log("Gusts and freezing rain lash the area: it's Difficult Terrain and Heavily Obscured, and no ranged weapon attack can be made in it.", { actor });
+        Object.assign(z, { slows: true, groundOnly: true, obscures: "heavy", blocksMissiles: true });
+      } else battle.log("Freezing rain keeps lashing the area.", { actor });
+      const roll = D().roll("1d6");
+      for (const t of under) await battle.dealDamage(t, roll.total, "cold", { attacker: actor, detail: `Freezing rain: ${roll.text}` });
       battle.changed();
     }
   }
@@ -383,7 +388,7 @@
       }
     },
     {
-      ...base({ name: "Telekinesis", level: 5, concentration: true, text: "Concentration. For up to 10 minutes, as a Magic action (including when you cast it) you move a Huge or smaller creature within 60 ft: it makes a Strength save, or you move it up to 30 ft (you can lift it into the air) and it's Restrained until the end of your next turn. A lifted creature falls when that ends, unless you hold it again. (Moving objects isn't simulated.)" }),
+      ...base({ name: "Telekinesis", level: 5, concentration: true, text: "Concentration. For up to 10 minutes, as a Magic action (including when you cast it) you move a Huge or smaller creature within 60 ft: it makes a Strength save, or you move it up to 30 ft (you can lift it into the air) and it's Restrained until the end of your next turn. A lifted creature falls when that ends, unless you hold it again; switching to another creature lets the old one go. (Moving objects isn't simulated.)" }),
       tags: ["spell", "concentration"],
       target: { type: "creature", who: "any", range: 60 },
       validTarget: (b, a, t, from) => t === a ? "Not yourself" : inRange(b, a, t, 60, from),
@@ -517,7 +522,7 @@
       estimate: () => 0
     },
     {
-      ...base({ name: "Storm of Vengeance", level: 9, concentration: true, text: "Concentration. A churning storm cloud spreads 300 feet from a point you can see. Each creature under it makes a Constitution save, taking 2d6 Thunder damage and being Deafened on a failure. At the start of each of your later turns: acid rain (4d6 Acid to everyone under it), then six bolts of lightning at creatures of your choice (Dexterity save, 10d6 Lightning, half on a success; enemies are picked), then hail (2d6 Bludgeoning), and from then on gusts and freezing rain: Difficult Terrain, Heavily Obscured, and no ranged weapon attacks." }),
+      ...base({ name: "Storm of Vengeance", level: 9, concentration: true, text: "Concentration. A churning storm cloud spreads 300 feet from a point you can see. Each creature under it makes a Constitution save, taking 2d6 Thunder damage and being Deafened on a failure. At the start of each of your later turns: acid rain (4d6 Acid to everyone under it), then six bolts of lightning at creatures of your choice (Dexterity save, 10d6 Lightning, half on a success; enemies are picked), then hail (2d6 Bludgeoning), and from then on gusts and freezing rain (1d6 Cold to everyone under it each turn): Difficult Terrain, Heavily Obscured, and no ranged weapon attacks." }),
       ...areaMethods({ shape: "sphere", radius: 300, range: 1000 }),
       tags: ["spell", "concentration", "zone"],
       summary(actor) { return `DC ${this.casting(actor).dc} CON · a storm over everything`; },
