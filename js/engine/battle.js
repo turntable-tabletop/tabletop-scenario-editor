@@ -413,7 +413,7 @@
 
       const caged = this.zones.filter(z => z.blocksExit?.(c) && this.inZone(z, c));
 
-      const slowExtra = cell => Math.max(0, ...slowing.filter(z => this.inZone(z, c, cell) && !(z.groundOnly && cell.z > 0)).map(z => z.slows === true ? 1 : z.slows - 1));
+      const slowExtra = cell => Math.max(0, ...slowing.filter(z => this.inZone(z, c, cell) && !(z.groundOnly && Arena.Geometry.aloft({ ...cell, size: c.size }))).map(z => z.slows === true ? 1 : z.slows - 1));
 
       const fly = R().flySpeed(c) > 0, swim = R().swimSpeed(c) > 0;
 
@@ -988,7 +988,7 @@
     }
 
     staysAloft(c) {
-      if (!(c.z > 0)) return true;
+      if (!Arena.Geometry.aloft(c)) return true;
       if (R().levitation(c)) return true;
       if (R().effectDefs(c).some(x => x.def.aloft)) return true;
       if (R().climbing(c) && this.clingsAt(c, c, R().climbing(c) === "walls")) return true;
@@ -1000,7 +1000,7 @@
     clingsAt(c, pos = c, wallsOnly = false) {
       const z = pos.z ?? c.z ?? 0, g = this.grid;
       if (!wallsOnly && g.ceiling != null && z >= g.maxZ(c.size) - 5) return true;
-      for (let y = pos.y - 1; y <= pos.y + c.size; y++) for (let x = pos.x - 1; x <= pos.x + c.size; x++) if (g.inBounds(x, y) && g.isWall(x, y)) return true;
+      for (let y = pos.y - 1; y <= pos.y + c.size; y++) for (let x = pos.x - 1; x <= pos.x + c.size; x++) if (g.inBounds(x, y) && (g.isWall(x, y) || g.groundAt(x, y) > z)) return true;
       return false;
     }
 
@@ -1009,13 +1009,16 @@
       this._checkingFalls = true;
       try {
         for (const c of this.combatants) {
-          if (!(c.z > 0) || this.staysAloft(c)) continue;
-          const feet = c.z;
-          c.z = 0;
+
+          if (this.grid.heights && !c.dead && (c.z || 0) < this.grid.standZ(c.x, c.y, c.size) && c.x >= 0) c.z = this.grid.standZ(c.x, c.y, c.size);
+          if (!Arena.Geometry.aloft(c) || this.staysAloft(c)) continue;
+          const ground = this.grid.standZ(c.x, c.y, c.size);
+          const feet = c.z - ground;
+          c.z = ground;
           if (c.dead && !Arena.Bodies.isBody(c)) continue;
           if (this.fullyOverPit(c)) { if (c.dead) c.lost = true; else this.fallIntoPit(c); continue; }
           if (c.dead) continue;
-          if (!this.canStandAt(c, c.x, c.y, 0)) { const spot = this.nearestFreeSquare(c); if (spot) { c.x = spot.x; c.y = spot.y; } }
+          if (!this.canStandAt(c, c.x, c.y, 0)) { const spot = this.nearestFreeSquare(c); if (spot) { c.x = spot.x; c.y = spot.y; c.z = this.grid.standZ(spot.x, spot.y, c.size); } }
           c._fallCount = (c._fallCount || 0) + 1;
           (this._falls = this._falls || []).push({ c, feet });
         }
@@ -1144,8 +1147,8 @@
           c.x = step.x; c.y = step.y; c.z = step.z ?? c.z;
           c.turn.moved += cost;
 
-          if (!c._jumping) c.turn.runUp = c.z > 0 ? 0 : (c.turn.runUp || 0) + cost;
-          if (c.z > 0) c.turn.runFrom = c.turn.visited?.length || 0;
+          if (!c._jumping) c.turn.runUp = Arena.Geometry.aloft(c) ? 0 : (c.turn.runUp || 0) + cost;
+          if (Arena.Geometry.aloft(c)) c.turn.runFrom = c.turn.visited?.length || 0;
           c.turn.visited?.push({ x: c.x, y: c.y, z: c.z });
           spent = step.cost;
           this.changed();
@@ -1306,6 +1309,8 @@
 
     canStandAt(c, x, y, z = c.z && (R().canFly(c) || R().levitation(c) || R().climbing(c)) ? c.z : 0, { pitOk = false } = {}) {
       const h = G().heightFt(c);
+
+      if (this.grid.heights && !z) { if (!this.grid.isLevel(x, y, c.size)) return false; z = this.grid.standZ(x, y, c.size); }
       return G().footprint(x, y, c.size).every(cell =>
         this.grid.inBounds(cell.x, cell.y) && (this.grid.canHold(cell.x, cell.y, z) || pitOk && this.grid.isPit(cell.x, cell.y)) &&
         !this.combatants.some(o => o !== c && !o.dead && !this.sharesSpace(c, o) && this.occupies(o, { x: cell.x, y: cell.y, z, h })));
@@ -1838,7 +1843,7 @@
 
       if (R().effectDefs(target).some(x => x.def.unmovable)) return;
 
-      if (source !== target && !(target.z > 0) && R().isActive(target)) {
+      if (source !== target && !Arena.Geometry.aloft(target) && R().isActive(target)) {
         const info = { source, feet, pull };
         await this.offerReactions("forcedMove", target, info);
         feet = info.feet;
@@ -1850,7 +1855,7 @@
       const line = G().rayCells(target, sign * (b.x - a.x), sign * (b.y - a.y), Math.floor(feet / 5));
       let moved = 0;
 
-      const overPits = !(target.z > 0) && !this.canTakeOff(target);
+      const overPits = !Arena.Geometry.aloft(target) && !this.canTakeOff(target);
       for (const { x: nx, y: ny } of line) {
         if (!this.canStandAt(target, nx, ny, undefined, { pitOk: overPits })) break;
         const before = { x: target.x, y: target.y, size: target.size };
@@ -1873,7 +1878,7 @@
     }
 
     pitAfterPush(c, source) {
-      if (c.dead || c.z > 0) return;
+      if (c.dead || Arena.Geometry.aloft(c)) return;
       if (this.fullyOverPit(c)) return this.fallIntoPit(c, source);
       if (!this.canStandAt(c, c.x, c.y, 0)) {
         const spot = this.nearestFreeSquare(c);

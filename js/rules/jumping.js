@@ -32,7 +32,7 @@
 
     check(battle, c, p) {
       if (c.kind !== "hero") return "Only player characters jump";
-      if (c.z > 0) return "You're in the air";
+      if (Arena.Geometry.aloft(c)) return "You're in the air";
       if (R().levitation(c)) return "You're levitating";
       if (R().hasEffect(c, "prone")) return "Stand up first";
       if (!(R().walkSpeed(c) > 0)) return "Your Speed is 0";
@@ -49,6 +49,7 @@
           return "An enemy is in the way";
       }
       if (battle.grid.isPit(p.x, p.y) || !battle.canStandAt(c, p.x, p.y, 0)) return "You can't land there";
+      if (battle.grid.heights && (this.path(c, p).some(s => battle.grid.standZ(s.x, s.y, c.size) !== (c.z || 0)))) return "The ground isn't level on the way (raised ground or stairs)";
       if (this.path(c, p).some(s => battle.grid.isLowWall(s.x, s.y) && !(s.x === p.x && s.y === p.y)) && feet < 20) return "Too short a jump to clear the low wall (20 ft or more)";
       return true;
     },
@@ -77,7 +78,7 @@
       try { await battle.moveAlong(c, path); } finally { c._jumping = false; }
       c.turn.runUp = 0; c.turn.runFrom = Math.max(0, (c.turn.visited?.length || 1) - 1);
 
-      if (R().isActive(c) && !(c.z > 0) && G().footprint(c.x, c.y, c.size).some(q => battle.grid.isDifficult(q.x, q.y) || (battle.grid.isWater(q.x, q.y) && !(R().swimSpeed(c) > 0) && !R().effectDefs(c).some(x => x.def.waterWalk)))) {
+      if (R().isActive(c) && !Arena.Geometry.aloft(c) && G().footprint(c.x, c.y, c.size).some(q => battle.grid.isDifficult(q.x, q.y) || (battle.grid.isWater(q.x, q.y) && !(R().swimSpeed(c) > 0) && !R().effectDefs(c).some(x => x.def.waterWalk)))) {
         const r = await battle.abilityCheck(c, "dex", 10, { skill: "acrobatics", label: "Land the jump" });
         if (!r.success) { battle.addEffect(c, "prone", { source: c }); battle.log(`${c.name} lands badly and falls Prone.`, { actor: c }); }
       }

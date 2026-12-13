@@ -80,6 +80,7 @@
       if (e.target.id === "lookSelect") app.setLook(e.target.value);
       if (e.target.dataset?.door) app.setDoorOption(e.target.dataset.door, e.target.value);
       if (e.target.id === "siegeType") app.setSiegeType(e.target.value);
+      if (e.target.id === "siegeFacing") app.setSiegeFacing(e.target.value);
       if (e.target.id === "lightType") app.setLightType(e.target.value);
       if ((e.target.id === "mapW" || e.target.id === "mapH") && e.target.value === "") e.target.value = e.target.id === "mapW" ? app.grid.width : app.grid.height;
       if (e.target.id === "ceilingSelect") app.setCeiling(e.target.value === "sky" ? null : Number(e.target.value));
@@ -505,6 +506,8 @@
     const sizeName = n => ({ 1: "Medium", 2: "Large", 3: "Huge" })[n];
     return `<label class="field">Weapon
         <select id="siegeType">${Object.entries(T).map(([id, t]) => `<option value="${id}" ${cur === id ? "selected" : ""}>${esc(`${t.name} (${sizeName(t.size)}, AC ${t.ac}, ${t.hp} HP)`)}</option>`).join("")}</select></label>
+      <label class="field">Facing
+        <select id="siegeFacing">${[["n", "North"], ["e", "East"], ["s", "South"], ["w", "West"]].map(([v, n]) => `<option value="${v}" ${app.siegeFacing() === v ? "selected" : ""}>${n}</option>`).join("")}</select></label>
       <p class="note">${esc(T[cur].text)} A click puts its top-left corner on that ${Arena.Geometry.isHex() ? "hex" : "square"}. Its squares can't be walked through (a cauldron hangs over its square instead) but don't block sight, and give Half Cover. In a fight, anyone next to it can crew it: each load, aim, position or fill step is a Utilize action; then a crew member fires it with its own action. Floor painted over it removes it.</p>`;
   }
 

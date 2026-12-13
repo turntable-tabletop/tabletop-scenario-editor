@@ -73,7 +73,7 @@
       const top = (e.z || 0) + e.size * 5;
       heights.add(e.z || 0).add(top).add(top + battle.reachOf(e));
     }
-    return spaces.filter(p => heights.has(p.z));
+    return spaces.filter(p => heights.has(p.z) || p.z === battle.grid.standZ(p.x, p.y, c.size));
   }
 
   function pickMulti(battle, c, action, pos, slot) {

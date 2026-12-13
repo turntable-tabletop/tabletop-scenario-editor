@@ -123,6 +123,7 @@
 
       const same = this.roster.filter(c => c.templateId === template.id).length;
       const c = Arena.createCombatant(template, { team, controller: template.kind === "hero" ? "player" : "ai", x: cell.x, y: cell.y });
+      c.z = this.grid.standZ(cell.x, cell.y, c.size);
       if (same) c.name = `${template.name} ${same + 1}`;
       this.roster.push(c);
       this.render();
@@ -161,8 +162,14 @@
       return null;
     },
 
-    canPlace(c, x, y, z = c.z || 0) {
+    placeZ(c, x, y) {
+      const g = this.grid, floor = g.standZ(x, y, c.size || 1);
+      const above = c.x != null && c.x >= 0 && R.canFly?.(c) ? Math.max(0, (c.z || 0) - g.standZ(c.x, c.y, c.size || 1)) : 0;
+      return Math.min(floor + above, Math.max(floor, g.maxZ(c.size || 1)));
+    },
+    canPlace(c, x, y, z = this.placeZ(c, x, y)) {
       const G = Arena.Geometry, h = G.heightFt(c);
+      if (!this.grid.isLevel(x, y, c.size || 1)) return false;
       return G.footprint(x, y, c.size).every(cell =>
         this.grid.inBounds(cell.x, cell.y) && this.grid.canHold(cell.x, cell.y, z) &&
         !this.roster.some(o => o.id !== c.id && o.mountId !== c.id && c.mountId !== o.id && G.covers(o, cell.x, cell.y) &&
@@ -172,7 +179,7 @@
     changeStartHeight(id, dir) {
       const c = this.byId(id);
       if (!c || !R.canFly(c)) return;
-      let z = Math.max(0, Math.min(this.grid.maxZ(c.size), (c.z || 0) + dir * 5));
+      let z = Math.max(this.grid.standZ(c.x, c.y, c.size), Math.min(this.grid.maxZ(c.size), (c.z || 0) + dir * 5));
       if (z === (c.z || 0)) return;
 
       while (z !== (c.z || 0) && !this.canPlace(c, c.x, c.y, z)) z -= Math.sign(dir) * 5;
@@ -219,7 +226,7 @@
 
           c.x = -99; c.y = -99;
           const spot = from && this.nearSpot(c, from) || this.findSpawn(c.template, c.team);
-          if (spot) { c.x = spot.x; c.y = spot.y; } else this.removeFromRoster(c.id);
+          if (spot) { c.x = spot.x; c.y = spot.y; c.z = this.grid.standZ(spot.x, spot.y, c.size); } else this.removeFromRoster(c.id);
         }
         return this.render();
       }
@@ -237,7 +244,7 @@
     },
 
     nearSpot(c, m) {
-      for (let r = 1; r <= 3; r++) for (const p of Arena.Geometry.ring(m.x, m.y, r)) if (this.canPlace(c, p.x, p.y, 0)) return p;
+      for (let r = 1; r <= 3; r++) for (const p of Arena.Geometry.ring(m.x, m.y, r)) if (this.canPlace(c, p.x, p.y, this.grid.standZ(p.x, p.y, c.size))) return p;
       return null;
     },
 
@@ -247,7 +254,7 @@
         const m = this.byId(c.mountId);
         if (!m || m.team !== c.team || Arena.Mounts.canRide(c, m, []) !== true || m.mountId) {
           delete c.mountId; delete c.mountControl; delete c.spaceSize;
-          if (m) { const spot = this.nearSpot(c, m); if (spot) { c.x = spot.x; c.y = spot.y; } }
+          if (m) { const spot = this.nearSpot(c, m); if (spot) { c.x = spot.x; c.y = spot.y; c.z = this.grid.standZ(spot.x, spot.y, c.size); } }
           continue;
         }
         c.x = m.x; c.y = m.y; c.z = m.z || 0; c.spaceSize = m.size;
@@ -285,6 +292,7 @@
       const g = m.rows ? Arena.Grid.fromRows(m.rows, m.ceiling ?? null, m.legend || {}) : Arena.Grid.blank(m.width, m.height, m.ceiling ?? null);
       g.light = m.light || "bright";
       g.theme = m.theme || "plain";
+      g.roundCorners = !!m.roundCorners;
       g.hex = !!this.hexMap;
       return g;
     },
@@ -554,13 +562,13 @@
     settleRoster() {
       const misplaced = [];
       for (const c of this.roster) {
-        c.z = Math.min(c.z || 0, this.grid.maxZ(c.size));
-        if (!this.canPlace(c, c.x, c.y)) misplaced.push(c);
+        c.z = Math.max(this.grid.standZ(c.x, c.y, c.size), Math.min(c.z || 0, this.grid.maxZ(c.size)));
+        if (!this.canPlace(c, c.x, c.y, c.z)) misplaced.push(c);
       }
       for (const c of misplaced) {
         c.x = -99; c.y = -99;
         const spot = this.findSpawn(c.template, c.team);
-        if (spot) { c.x = spot.x; c.y = spot.y; }
+        if (spot) { c.x = spot.x; c.y = spot.y; c.z = this.grid.standZ(spot.x, spot.y, c.size); }
       }
 
       const lost = this.roster.filter(c => c.x < 0);
@@ -579,7 +587,7 @@
         if (here && here !== c && !(c.mountId === here.id || here.mountId === c.id)) { this.pickedUpId = here.id; this.selectedId = here.id; }
         else if (this.canPlace(c, x, y)) {
           if (c.mountId) { delete c.mountId; delete c.mountControl; delete c.spaceSize; }
-          c.x = x; c.y = y; this.pickedUpId = null; this.syncRoster();
+          c.z = this.placeZ(c, x, y); c.x = x; c.y = y; this.pickedUpId = null; this.syncRoster();
         }
         else this.flash(`That ${Arena.Geometry.isHex() ? "hex" : "square"} is blocked.`);
       } else if (here) {
@@ -600,6 +608,8 @@
 
     siegeType() { return this._siegeType || "ballista"; },
     setSiegeType(type) { this._siegeType = type; this.render(); },
+    siegeFacing() { return this._siegeFacing || "n"; },
+    setSiegeFacing(f) { this._siegeFacing = f; this.render(); },
 
     lightType() { return this._lightType || "torch"; },
     setLightType(type) { this._lightType = type; this.render(); },
@@ -615,7 +625,7 @@
         return this.render();
       }
       if (this.tool === "siege") {
-        const w = Arena.Siege.weapon({ type: this.siegeType() });
+        const w = Arena.Siege.weapon({ type: this.siegeType(), facing: this.siegeFacing() });
         const cells = Arena.Geometry.footprint(x, y, w.size);
         if (cells.some(c => !this.grid.inBounds(c.x, c.y))) return this.flash("It doesn't fit there: too close to the edge.");
 
@@ -879,7 +889,7 @@
       if (sw && (sw.blocks || Arena.Siege.crewCheck(this.battle, this.playerCreature(), sw) === true)) return this.siegeMenu(sw);
       const c = this.playerCreature();
       const map = this.battle.movementMapFor(c);
-      const z = this.moveHeight(c);
+      const z = map.floorZ(x, y, this.moveHeight(c));
 
       const mv = this.battle.mover(c);
 

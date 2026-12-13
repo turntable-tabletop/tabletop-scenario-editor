@@ -25,15 +25,17 @@
       this.propHp = null;
       this.siege = null;
       this.lights = null;
+      this.heights = null;
       this.rev = 0;
     }
     inBounds(x, y) { return x >= 0 && y >= 0 && x < this.width && y < this.height; }
     get(x, y) { return this.inBounds(x, y) ? this.tiles[y * this.width + x] : "wall"; }
 
-    set(x, y, type, look = null) {
+    set(x, y, type, look = null, height = 0) {
       if (!this.inBounds(x, y)) return;
       const i = y * this.width + x;
       this.tiles[i] = type;
+      if (height || this.heights?.[i]) (this.heights = this.heights || new Array(this.tiles.length).fill(0))[i] = type === "wall" ? 0 : height || 0;
       if (look || this.looks?.[i]) (this.looks = this.looks || new Array(this.tiles.length).fill(null))[i] = look || null;
       if (this.doors?.has(i)) this.doors.delete(i);
       if (this.propHp?.has(i)) this.propHp.delete(i);
@@ -56,8 +58,8 @@
         const old = this.siegeAt(c.x, c.y);
         if (old) this.removeSiege(old);
         const i = c.y * this.width + c.x;
+        if (this.looks && this.tiles[i] !== "floor") this.looks[i] = null;
         this.tiles[i] = "floor";
-        if (this.looks) this.looks[i] = null;
         this.doors?.delete(i);
         this.propHp?.delete(i);
       }
@@ -105,9 +107,33 @@
     isWater(x, y) { return this.get(x, y) === "water"; }
     isPit(x, y) { return this.get(x, y) === "pit"; }
 
+    groundAt(x, y) { return this.heights && this.inBounds(x, y) ? this.heights[y * this.width + x] || 0 : 0; }
+
+    floorFt(x, y) { return this.groundAt(x, y); }
+
+    setHeight(x, y, ft) {
+      if (!this.inBounds(x, y) || (!ft && !this.heights) || this.get(x, y) === "wall") return;
+      (this.heights = this.heights || new Array(this.tiles.length).fill(0))[y * this.width + x] = Math.max(0, Math.round((ft || 0) / FEET_PER_SQUARE) * FEET_PER_SQUARE);
+      this.rev++;
+    }
+
+    standZ(x, y, size = 1) {
+      if (!this.heights) return 0;
+      let top = 0;
+      for (const c of footprint(x, y, size)) top = Math.max(top, this.groundAt(c.x, c.y));
+      return top;
+    }
+
+    isLevel(x, y, size = 1) {
+      if (!this.heights || size <= 1) return true;
+      let lo = Infinity, hi = 0;
+      for (const c of footprint(x, y, size)) { const h = this.groundAt(c.x, c.y); lo = Math.min(lo, h); hi = Math.max(hi, h); }
+      return hi - lo <= FEET_PER_SQUARE;
+    }
+
     canHold(x, y, z = 0, { throughDoors = false } = {}) {
       const t = this.get(x, y);
-      return t !== "wall" && (throughDoors || !this.isClosedDoor(x, y)) && !this.isForce(x, y) && !(t === "pit" && !(z > 0)) && !(this.siege?.length && this.isSiegeBlock(x, y));
+      return t !== "wall" && !(this.heights && z < this.groundAt(x, y)) && (throughDoors || !this.isClosedDoor(x, y)) && !this.isForce(x, y) && !(t === "pit" && !(z > 0)) && !(this.siege?.length && this.isSiegeBlock(x, y));
     }
 
     isForce(x, y) { return !!this.force && this.force.has(y * this.width + x); }
@@ -123,7 +149,9 @@
       g.light = this.light;
       g.hex = this.hex;
       g.theme = this.theme;
+      g.roundCorners = !!this.roundCorners;
       g.looks = this.looks ? this.looks.slice() : null;
+      g.heights = this.heights ? this.heights.slice() : null;
       g.bg = this.bg ? { ...this.bg } : null;
 
       g.doors = this.doors?.size ? new Map([...this.doors].map(([i, d]) => [i, { ...d }])) : null;
@@ -146,7 +174,7 @@
       if (this.hex && dy % 2) dy -= 1;
 
       if (this.bg) g.bg = { ...this.bg, offX: this.bg.offX - dx * this.bg.cell, offY: this.bg.offY - dy * (this.hex ? ROW : 1) * this.bg.cell };
-      for (let y = 0; y < this.height; y++) for (let x = 0; x < this.width; x++) g.set(x + dx, y + dy, this.get(x, y), this.lookAt(x, y));
+      for (let y = 0; y < this.height; y++) for (let x = 0; x < this.width; x++) g.set(x + dx, y + dy, this.get(x, y), this.lookAt(x, y), this.groundAt(x, y));
       for (const d of this.doors?.values() || []) if (g.inBounds(d.x + dx, d.y + dy)) g.addDoor(d.x + dx, d.y + dy, { ...d });
       for (const w of this.siege || []) g.addSiege(w.x + dx, w.y + dy, { ...w });
       for (const l of this.lights?.values() || []) g.addLight(l.x + dx, l.y + dy, { ...l });
@@ -158,11 +186,12 @@
       const T = { "#": "wall", "~": "difficult", "=": "low", "w": "water", "o": "pit" };
       const sieges = [], lightsAt = [];
       rows.forEach((row, y) => [...row].forEach((ch, x) => {
-        if (legend[ch]?.[0] === "door") g.addDoor(x, y, Arena.Objects.door(legend[ch][1] || {}));
-        else if (legend[ch]?.[0] === "portcullis") g.addDoor(x, y, Arena.Objects.portcullis(legend[ch][1] || {}));
+        const look = legend[ch]?.[1]?.look;
+        if (legend[ch]?.[0] === "door") { if (look) g.set(x, y, "floor", look); g.addDoor(x, y, Arena.Objects.door(legend[ch][1] || {})); }
+        else if (legend[ch]?.[0] === "portcullis") { if (look) g.set(x, y, "floor", look); g.addDoor(x, y, Arena.Objects.portcullis(legend[ch][1] || {})); }
         else if (legend[ch]?.[0] === "light") { const o = legend[ch][1] || {}; g.set(x, y, o.on || "floor", o.look || null); lightsAt.push([x, y, o]); }
-        else if (legend[ch]?.[0] === "siege") { g.set(x, y, "floor"); sieges.push([x, y, legend[ch][1] || {}]); }
-        else if (legend[ch]) g.set(x, y, legend[ch][0], legend[ch][1]);
+        else if (legend[ch]?.[0] === "siege") { const o = legend[ch][1] || {}; g.set(x, y, "floor", o.look || null); sieges.push([x, y, legend[ch][1] || {}]); }
+        else if (legend[ch]) g.set(x, y, legend[ch][0], legend[ch][1], legend[ch][2] || 0);
         else if (ch === "+") g.addDoor(x, y, Arena.Objects.door());
         else g.set(x, y, T[ch] || "floor");
       }));
@@ -182,7 +211,8 @@
       }
       const bg = this.bg ? { cell: this.bg.cell, offX: this.bg.offX, offY: this.bg.offY, lines: this.bg.lines !== false, overlay: this.bg.overlay || "faint" } : null;
       return { width: this.width, height: this.height, rows, looks: this.looks && this.looks.some(Boolean) ? this.looks.slice() : null,
-        ceiling: this.ceiling, light: this.light, hex: !!this.hex, theme: this.theme, bg,
+        heights: this.heights && this.heights.some(Boolean) ? this.heights.slice() : null,
+        ceiling: this.ceiling, light: this.light, hex: !!this.hex, theme: this.theme, roundCorners: !!this.roundCorners, bg,
         doors: this.doors?.size ? [...this.doors.values()].map(d => ({ ...d })) : null,
         siege: this.siege?.length ? this.siege.map(w => ({ ...w })) : null,
         lights: this.lights?.size ? [...this.lights.values()].map(l => ({ ...l })) : null };
@@ -191,9 +221,11 @@
     static fromJSON(d, bgKey = null) {
       const g = Grid.fromRows(d.rows, d.ceiling ?? null);
       if (d.looks && d.looks.length === g.tiles.length) g.looks = d.looks.slice();
+      if (d.heights && d.heights.length === g.tiles.length) g.heights = d.heights.slice();
       g.light = d.light || "bright";
       g.hex = !!d.hex;
       g.theme = d.theme || "plain";
+      g.roundCorners = !!d.roundCorners;
       if (d.bg && bgKey) g.bg = { ...d.bg, key: bgKey };
       for (const door of d.doors || []) g.addDoor(door.x, door.y, { ...door });
       for (const w of d.siege || []) g.addSiege(w.x, w.y, { ...w });
@@ -209,7 +241,10 @@
 
   let HEX = false;
 
-  function useGrid(grid) { HEX = !!(grid && grid.hex); }
+  let GRID = null;
+  function useGrid(grid) { HEX = !!(grid && grid.hex); GRID = grid || null; }
+
+  function aloft(c, grid = GRID) { return (c.z || 0) > (grid?.heights ? grid.standZ(c.x, c.y, sz(c)) : 0); }
   const isHex = () => HEX;
 
   const SQ3 = Math.sqrt(3), ROW = SQ3 / 2, RAD = 1 / SQ3;
@@ -358,6 +393,10 @@
 
   const heightFt = c => sz(c) * FEET_PER_SQUARE;
 
+  const baseZ = (grid, c) => grid?.heights ? Math.max(c.z || 0, grid.standZ(c.x, c.y, sz(c))) : (c.z || 0);
+
+  const underFloor = (grid, x, y, z) => !!grid.heights && z < grid.groundAt(x, y);
+
   function planarGap(a, b) {
     const as = sz(a), bs = sz(b);
     if (HEX) {
@@ -397,10 +436,12 @@
     const dist = Math.hypot(q.x - p.x, q.y - p.y);
     const steps = Math.ceil(dist * 4);
     const own = new Set([...footprint(a.x, a.y, sz(a)), ...footprint(b.x, b.y, sz(b))].map(c => key(c.x, c.y)));
+
+    const fz = grid.heights ? baseZ(grid, a) + heightFt(a) / 2 : 0, tz = grid.heights ? baseZ(grid, b) + heightFt(b) / 2 : 0;
     for (let i = 1; i < steps; i++) {
       const t = i / steps;
       const { x, y } = cellAt(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t);
-      if (!own.has(key(x, y)) && grid.isWall(x, y)) return false;
+      if (!own.has(key(x, y)) && (grid.isWall(x, y) || underFloor(grid, x, y, fz + (tz - fz) * t))) return false;
     }
     return true;
   }
@@ -439,14 +480,14 @@
     const NONE = { bonus: 0, degree: "none" };
     if (HEX) return coverHex(grid, from, target, blockers, point);
     const fs = point ? 0 : sz(from), ts = sz(target);
-    const fz = (from.z || 0) + (point ? 2.5 : heightFt(from) / 2), tz = (target.z || 0) + heightFt(target) / 2;
+    const fz = baseZ(grid, from) + (point ? 2.5 : heightFt(from) / 2), tz = baseZ(grid, target) + heightFt(target) / 2;
 
     const x0 = Math.min(from.x, target.x), x1 = Math.max(from.x + Math.max(fs, 1), target.x + ts) - 1;
     const y0 = Math.min(from.y, target.y), y1 = Math.max(from.y + Math.max(fs, 1), target.y + ts) - 1;
     const inBox = c => c.x + sz(c) - 1 >= x0 && c.x <= x1 && c.y + sz(c) - 1 >= y0 && c.y <= y1;
     const near = blockers.filter(inBox);
     let terrain = false;
-    for (let y = y0; y <= y1 && !terrain; y++) for (let x = x0; x <= x1; x++) if (grid.isWall(x, y) || grid.isLowCover(x, y)) { terrain = true; break; }
+    for (let y = y0; y <= y1 && !terrain; y++) for (let x = x0; x <= x1; x++) if (grid.isWall(x, y) || grid.isLowCover(x, y) || grid.groundAt(x, y)) { terrain = true; break; }
     if (!terrain && !near.length) return NONE;
 
     const own = new Set([...(point ? [] : footprint(from.x, from.y, fs)), ...footprint(target.x, target.y, ts)].map(c => key(c.x, c.y)));
@@ -462,9 +503,9 @@
         const t = i / steps;
         const x = Math.floor(p.x + (q.x - p.x) * t), y = Math.floor(p.y + (q.y - p.y) * t);
         if (own.has(key(x, y))) continue;
-        if (grid.isWall(x, y)) return 2;
         const z = fz + (tz - fz) * t;
-        if (grid.isLowCover(x, y) && z < FEET_PER_SQUARE) soft = 1;
+        if (grid.isWall(x, y) || underFloor(grid, x, y, z)) return 2;
+        if (grid.isLowCover(x, y) && z < grid.groundAt(x, y) + FEET_PER_SQUARE) soft = 1;
         else if (near.some(c => x >= c.x && y >= c.y && x < c.x + sz(c) && y < c.y + sz(c) && z >= (c.z || 0) && z < (c.z || 0) + heightFt(c))) soft = 1;
       }
       return soft;
@@ -485,7 +526,7 @@
   function coverHex(grid, from, target, blockers, point) {
     const NONE = { bonus: 0, degree: "none" };
     const fs = sz(from), ts = sz(target);
-    const fz = (from.z || 0) + (point ? 2.5 : heightFt(from) / 2), tz = (target.z || 0) + heightFt(target) / 2;
+    const fz = baseZ(grid, from) + (point ? 2.5 : heightFt(from) / 2), tz = baseZ(grid, target) + heightFt(target) / 2;
     const fromCells = point ? [{ x: from.x, y: from.y }] : footprint(from.x, from.y, fs);
     const targetCells = footprint(target.x, target.y, ts);
     const all = [...fromCells, ...targetCells];
@@ -493,7 +534,7 @@
     const y0 = Math.min(...all.map(c => c.y)), y1 = Math.max(...all.map(c => c.y));
     const near = blockers.filter(c => footprint(c.x, c.y, sz(c)).some(p => p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1));
     let terrain = false;
-    for (let y = y0; y <= y1 && !terrain; y++) for (let x = x0; x <= x1; x++) if (grid.isWall(x, y) || grid.isLowCover(x, y)) { terrain = true; break; }
+    for (let y = y0; y <= y1 && !terrain; y++) for (let x = x0; x <= x1; x++) if (grid.isWall(x, y) || grid.isLowCover(x, y) || grid.groundAt(x, y)) { terrain = true; break; }
     if (!terrain && !near.length) return NONE;
 
     const own = new Set([...(point ? [] : fromCells), ...targetCells].map(c => key(c.x, c.y)));
@@ -511,9 +552,9 @@
         const { x, y } = cellAt(p.x + (q.x - p.x) * t, p.y + (q.y - p.y) * t);
         const k = key(x, y);
         if (own.has(k)) continue;
-        if (grid.isWall(x, y)) return 2;
         const z = fz + (tz - fz) * t;
-        if (grid.isLowCover(x, y) && z < FEET_PER_SQUARE) soft = 1;
+        if (grid.isWall(x, y) || underFloor(grid, x, y, z)) return 2;
+        if (grid.isLowCover(x, y) && z < grid.groundAt(x, y) + FEET_PER_SQUARE) soft = 1;
         else if (blockAt.get(k)?.some(c => z >= (c.z || 0) && z < (c.z || 0) + heightFt(c))) soft = 1;
       }
       return soft;
@@ -552,8 +593,9 @@
 
     const ceilingNear = z => grid.ceiling != null && z >= grid.maxZ(size) - FEET_PER_SQUARE;
     const nearSurface = (x, y, z) => {
-      if (z === 0 || (!lev?.noCeiling && ceilingNear(z))) return true;
-      for (let yy = y - 1; yy <= y + size; yy++) for (let xx = x - 1; xx <= x + size; xx++) if (grid.inBounds(xx, yy) && grid.isWall(xx, yy)) return true;
+      if (z === (grid.heights ? grid.standZ(x, y, size) : 0) || (!lev?.noCeiling && ceilingNear(z))) return true;
+
+      for (let yy = y - 1; yy <= y + size; yy++) for (let xx = x - 1; xx <= x + size; xx++) if (grid.inBounds(xx, yy) && (grid.isWall(xx, yy) || grid.groundAt(xx, yy) > z)) return true;
       return false;
     };
     const k3 = (x, y, z) => `${x},${y},${z}`;
@@ -568,7 +610,9 @@
 
     const ww = !!options.waterWalk;
     const inWater = (x, y, z) => !ww && z === 0 && footprint(x, y, size).some(c => grid.isWater(c.x, c.y));
-    const stepCost = (x, y, z) => !options.ignoreDifficult && z === 0 && footprint(x, y, size).some(c => grid.isDifficult(c.x, c.y) || (!swim && !fly && !ww && grid.isWater(c.x, c.y))) ? 10 : 5;
+    const raised = !!grid.heights;
+    const groundOf = (x, y) => raised ? grid.standZ(x, y, size) : 0;
+    const stepCost = (x, y, z) => !options.ignoreDifficult && z === groundOf(x, y) && footprint(x, y, size).some(c => grid.isDifficult(c.x, c.y) || (!swim && !fly && !ww && grid.isWater(c.x, c.y))) ? 10 : 5;
 
     const startKey = k3(mover.x, mover.y, z0);
     const cost = new Map([[startKey, 0]]);
@@ -592,40 +636,56 @@
       if (cur.c > (cost.get(k3(cur.x, cur.y, cur.z)) ?? Infinity)) continue;
 
       if (goal && goal(cur.x, cur.y, cur.z) && (cur.c === 0 || stoppable(cur.x, cur.y, cur.z))) { reached = { x: cur.x, y: cur.y, z: cur.z, cost: cur.c }; break; }
+      const curGround = raised ? groundOf(cur.x, cur.y) : 0;
       for (const [dx, dy, dz] of HEX ? hexDirs[cur.y & 1] : DIRS) {
-        const nx = cur.x + dx, ny = cur.y + dy, nz = cur.z + dz * FEET_PER_SQUARE;
-        if (nz < minZ || nz > maxZ) continue;
-        if (lev && (!dz || (lev.climb && nz > 0)) && !nearSurface(nx, ny, nz)) continue;
-        if (!enterable(nx, ny, nz)) continue;
+        const nx = cur.x + dx, ny = cur.y + dy;
 
-        if (!HEX && dx && dy && (!enterable(cur.x + dx, cur.y, nz) || !enterable(cur.x, cur.y + dy, nz))) continue;
-        const base = dz ? FEET_PER_SQUARE : lev ? (lev.climb ? (nz === 0 ? stepCost(nx, ny, nz) : FEET_PER_SQUARE) : 2 * FEET_PER_SQUARE) : stepCost(nx, ny, nz);
-        const nc = cur.c + base + extraCost({ x: nx, y: ny, z: nz }, base) + doorCost(nx, ny);
+        const heights = [];
+        if (raised && !dz && !lev && cur.z === curGround) {
+          const g1 = groundOf(nx, ny);
+          if (Math.abs(g1 - cur.z) <= FEET_PER_SQUARE && grid.isLevel(nx, ny, size)) heights.push(g1);
+          if (vertical && g1 < cur.z && cur.z <= maxZ) heights.push(cur.z);
+        } else heights.push(cur.z + dz * FEET_PER_SQUARE);
+        for (const nz of heights) {
+          if (dz || !raised ? nz < minZ || nz > maxZ : false) continue;
+          if (lev && (!dz || (lev.climb && nz > 0)) && !nearSurface(nx, ny, nz)) continue;
+          if (!enterable(nx, ny, nz)) continue;
 
-        const inAir = nz > 0 || cur.z > 0;
-        if (nc > (inAir ? maxAirCost : inWater(nx, ny, nz) ? waterBudget : maxCost)) continue;
-        const k = k3(nx, ny, nz);
-        if (nc < (cost.get(k) ?? Infinity)) {
-          const h = hOf(nx, ny, nz);
-          if (goal && nc + h > limit) continue;
-          cost.set(k, nc);
-          prev.set(k, k3(cur.x, cur.y, cur.z));
-          heap.push({ x: nx, y: ny, z: nz, c: nc, p: nc + h });
+          if (!HEX && dx && dy && (!enterable(cur.x + dx, cur.y, nz) || !enterable(cur.x, cur.y + dy, nz))) continue;
+          const base = dz ? FEET_PER_SQUARE : lev ? (lev.climb ? (nz === 0 ? stepCost(nx, ny, nz) : FEET_PER_SQUARE) : 2 * FEET_PER_SQUARE) : stepCost(nx, ny, nz);
+          const nc = cur.c + base + extraCost({ x: nx, y: ny, z: nz }, base) + doorCost(nx, ny);
+
+          const inAir = nz > (raised ? groundOf(nx, ny) : 0) || cur.z > curGround;
+          if (nc > (inAir ? maxAirCost : inWater(nx, ny, nz) ? waterBudget : maxCost)) continue;
+          const k = k3(nx, ny, nz);
+          if (nc < (cost.get(k) ?? Infinity)) {
+            const h = hOf(nx, ny, nz);
+            if (goal && nc + h > limit) continue;
+            cost.set(k, nc);
+            prev.set(k, k3(cur.x, cur.y, cur.z));
+            heap.push({ x: nx, y: ny, z: nz, c: nc, p: nc + h });
+          }
         }
       }
     }
 
+    const startGrounded = raised && z0 === groundOf(mover.x, mover.y);
+    const floorZ = (x, y, z) => raised && z === z0 && (startGrounded || !vertical) ? groundOf(x, y) : z;
     return {
       cost,
       prev,
       reached,
 
+      floorZ,
+
       canStop(x, y, z = z0) {
+        z = floorZ(x, y, z);
         const k = k3(x, y, z);
         return cost.has(k) && (k === startKey || stoppable(x, y, z));
       },
 
       pathTo(x, y, z = z0) {
+        z = floorZ(x, y, z);
         const path = [];
         let k = k3(x, y, z);
         if (!cost.has(k)) return null;
@@ -770,6 +830,6 @@
   Grid.blank = (width, height, ceiling = null) => { const g = new Grid(clampSide(width), clampSide(height)); g.ceiling = ceiling; return g; };
 
   Arena.Grid = Grid;
-  Arena.Geometry = { FEET_PER_SQUARE, OPEN_SKY_FT, MIN_SIDE, MAX_SIDE, useGrid, isHex, cellSteps, neighbors, ring, cellCenter, cellAt, cellCorners, boardSize, cellsInRect, rayCells, covers,
+  Arena.Geometry = { FEET_PER_SQUARE, OPEN_SKY_FT, MIN_SIDE, MAX_SIDE, useGrid, aloft, isHex, cellSteps, neighbors, ring, cellCenter, cellAt, cellCorners, boardSize, cellsInRect, rayCells, covers,
     boxAround, key, footprint, distanceFt, heightFt, spansOverlap, coverBetween, center, lineOfSight, lineOfEffect, effectBlocked, BLOCKED_BY, cellsOnLine, movementMap, coneCells, sphereCells, lineCells, cubeCells, squareCells };
 })();

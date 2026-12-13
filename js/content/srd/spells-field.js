@@ -93,7 +93,7 @@
 
   async function shake(battle, actor, zone, dc) {
     battle.log("The ground heaves.", { actor });
-    for (const t of battle.combatants.filter(o => !o.dead && !R().isRemoved(o) && !(o.z > 0) && battle.inZone(zone, o))) {
+    for (const t of battle.combatants.filter(o => !o.dead && !R().isRemoved(o) && !Arena.Geometry.aloft(o) && battle.inZone(zone, o))) {
       const s = await battle.savingThrow(t, "dex", dc, { label: "Earthquake", by: actor });
       if (s.success) continue;
       if (!R().hasEffect(t, "prone")) battle.addEffect(t, "prone", { source: actor });
@@ -123,7 +123,7 @@
       const p = await battle.pickSquare(actor, { title: "Telekinesis", text: `Where does ${t.name} go (up to 30 ft)?`, valid, ai: () => null });
       if (p) { const before = { x: t.x, y: t.y, z: t.z, size: t.size }; t.x = p.x; t.y = p.y; battle.log(`${t.name} is hauled through the air.`, { actor: t }); await battle.afterStep(t, before); }
     }
-    if (t.z > 0) battle.addEffect(t, "telekineticHold", { source: actor, ends, data: { tk: true } });
+    if (Arena.Geometry.aloft(t)) battle.addEffect(t, "telekineticHold", { source: actor, ends, data: { tk: true } });
     battle.addEffect(t, "restrained", { source: actor, ends, data: { tk: true } });
     battle.changed();
   }
@@ -419,7 +419,7 @@
       estimate(battle, actor, sel) {
         if (actor.concentration) return 0;
         const dc = this.casting(actor).dc;
-        const hit = this.affected(battle, actor, sel).filter(t => R().isActive(t) && !(t.z > 0));
+        const hit = this.affected(battle, actor, sel).filter(t => R().isActive(t) && !Arena.Geometry.aloft(t));
         if (hit.includes(actor)) return 0;
         return sideValue(battle, actor, hit, t => battle.failChance(t, "dex", dc) * (4 + (t.concentration ? 10 : 0))) * 2;
       }

@@ -23,7 +23,8 @@
 
   function weapon(o = {}) {
     const type = TYPES[o.type] ? o.type : "ballista", t = TYPES[type];
-    return { kind: "siege", type, size: t.size, hp: o.hp ?? t.hp, maxHp: t.hp, prep: o.prep || 0, blocks: t.blocks !== false };
+    const facing = ["n", "e", "s", "w"].includes(o.facing) ? o.facing : "n";
+    return { kind: "siege", type, size: t.size, hp: o.hp ?? t.hp, maxHp: t.hp, prep: o.prep || 0, blocks: t.blocks !== false, facing };
   }
   const def = w => TYPES[w.type];
   const name = w => def(w).name;
@@ -220,7 +221,7 @@
 
   function spillAction(w, t, common) {
     const s = t.spill;
-    const under = battle => battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && !(c.z > 0) && G().footprint(w.x, w.y, w.size).some(p => battle.covers(c, p.x, p.y)));
+    const under = battle => battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && !Arena.Geometry.aloft(c) && G().footprint(w.x, w.y, w.size).some(p => battle.covers(c, p.x, p.y)));
     return {
       ...common,
       tags: ["siege", "save"],

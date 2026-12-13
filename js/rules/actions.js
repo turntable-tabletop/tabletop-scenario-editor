@@ -280,7 +280,7 @@
         summary: c => { const d = Arena.Jumping.distance(null, c); return `${d.feet} ft${d.running ? " running" : " standing"}${d.boost ? " · 30 ft for 10 ft once this turn" : ""}`; },
         rangeFor: (battle, c) => Arena.Jumping.distance(battle, c).feet,
         usable: (battle, actor) => {
-          if (actor.z > 0) return "You're in the air";
+          if (Arena.Geometry.aloft(actor)) return "You're in the air";
           if (R().hasEffect(actor, "prone")) return "Stand up first";
           return battle.walkLeft(actor) >= 5 ? true : "No movement left";
         },

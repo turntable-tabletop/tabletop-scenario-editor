@@ -28,7 +28,7 @@
   const revealed = c => !!c._battle?.combatants.some(o => !o.dead && o.features?.some(f => f.revealsInvisible && G().distanceFt(o, c) <= f.revealsInvisible));
   const isBlinded = c => hasCondition(c, "blinded");
 
-  const grounded = c => !(c.z > 0);
+  const grounded = c => !Arena.Geometry.aloft(c);
 
   function lightSources(battle) {
     const out = [];

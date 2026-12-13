@@ -128,6 +128,77 @@
   }
   function brickWall(c, x, y, S, v){ bricks(c, x, y, S, S, S, v); c.fillStyle = "rgba(0,0,0,.2)"; c.fillRect(x, y + S - 3, S, 3); }
 
+  function battlement(c, x, y, S, v, nb = {}, { merlons = true, depth = .26 } = {}){
+    c.fillStyle = T.slab; c.fillRect(x, y, S, S);
+    c.fillStyle = "rgba(60,50,40,.12)"; c.fillRect(x, y, S, S);
+    c.fillStyle = T.slabLine; const lw = Math.max(1, S/48), off = (v % 2) * S/4;
+    for (let j = 0; j < 2; j++) c.fillRect(x, y + j*S/2, S, lw);
+    for (let j = 0; j < 2; j++) for (const k of [off + S/4, off + S*3/4]) if (k % S > 1) c.fillRect(x + k % S, y + j*S/2, lw, S/2);
+    const t = S*depth, m = S/5;
+    const band = side => side === "n" ? [x, y, S, t] : side === "s" ? [x, y + S - t, S, t] : side === "w" ? [x, y, t, S] : [x + S - t, y, t, S];
+    for (const side of ["n", "e", "s", "w"]) {
+      if (nb[side]) continue;
+      const [bx, by, bw, bh] = band(side), horiz = side === "n" || side === "s";
+      if (!merlons) {
+        c.fillStyle = "rgba(0,0,0,.4)";
+        c.fillRect(side === "e" ? x + S - lw*2 : x, side === "s" ? y + S - lw*2 : y, horiz ? S : lw*2, horiz ? lw*2 : S);
+        continue;
+      }
+      c.fillStyle = T.parapet; c.fillRect(bx, by, bw, bh);
+      c.fillStyle = "rgba(0,0,0,.28)"; c.fillRect(bx, by, bw, bh);
+      c.fillStyle = T.parapetTop; c.strokeStyle = T.slabLine; c.lineWidth = lw;
+      for (let k = 0; k < 3; k++) {
+        const a = S*(1/6 + k/3) - m*.6, w = m*1.2;
+        const r = horiz ? [bx + a, by, w, bh] : [bx, by + a, bw, w];
+        c.fillRect(...r); c.strokeRect(r[0] + lw/2, r[1] + lw/2, r[2] - lw, r[3] - lw);
+      }
+
+      c.fillStyle = "rgba(0,0,0,.22)";
+      c.fillRect(side === "w" ? x + t : side === "e" ? x + S - t - lw : x, side === "n" ? y + t : side === "s" ? y + S - t - lw : y, horiz ? S : lw, horiz ? lw : S);
+      c.fillStyle = "rgba(0,0,0,.35)";
+      c.fillRect(side === "e" ? x + S - lw*1.5 : x, side === "s" ? y + S - lw*1.5 : y, horiz ? S : lw*1.5, horiz ? lw*1.5 : S);
+    }
+  }
+
+  function stairs(c, x, y, S, down = "s"){
+    c.save(); c.translate(x + S/2, y + S/2); c.rotate({ s: 0, w: Math.PI/2, n: Math.PI, e: -Math.PI/2 }[down] || 0); c.translate(-S/2, -S/2);
+    const n = 4, lw = Math.max(1, S/40);
+    for (let i = 0; i < n; i++) {
+      c.fillStyle = T.slab; c.fillRect(0, i*S/n, S, S/n);
+      c.fillStyle = `rgba(0,0,0,${.05 + i*.07})`; c.fillRect(0, i*S/n, S, S/n);
+      c.fillStyle = "rgba(0,0,0,.35)"; c.fillRect(0, (i + 1)*S/n - lw, S, lw);
+      c.fillStyle = "rgba(255,255,255,.25)"; c.fillRect(0, i*S/n, S, lw*.8);
+    }
+    c.fillStyle = T.parapet; c.fillRect(0, 0, lw*1.5, S); c.fillRect(S - lw*1.5, 0, lw*1.5, S);
+    c.restore();
+  }
+
+  function towerTop(c, x, y, w, h, S){
+    const cx = x + w*S/2, cy = y + h*S/2, R = Math.min(w, h)*S/2 - S*.04, lw = Math.max(1, S/40);
+    c.fillStyle = "rgba(0,0,0,.25)"; c.beginPath(); c.arc(cx + S*.1, cy + S*.14, R, 0, Math.PI*2); c.fill();
+    c.fillStyle = T.parapet; c.beginPath(); c.arc(cx, cy, R, 0, Math.PI*2); c.fill();
+    c.strokeStyle = "rgba(0,0,0,.45)"; c.lineWidth = lw*1.5; c.stroke();
+    const k = Math.max(8, Math.round(R*2*Math.PI/(S*.38)));
+    c.fillStyle = T.parapetTop; c.strokeStyle = T.slabLine; c.lineWidth = lw;
+    for (let i = 0; i < k; i++) {
+      const a0 = i/k*Math.PI*2, a1 = a0 + Math.PI*2/k*.55, r0 = R*.86, r1 = R*.99;
+      c.beginPath(); c.arc(cx, cy, r1, a0, a1); c.arc(cx, cy, r0, a1, a0, true); c.closePath(); c.fill(); c.stroke();
+    }
+    const r = R*.74, slate = scheme === "dark" ? ["#5A6470", "#3A424C"] : ["#7D8A97", "#4E5966"];
+    const g = c.createRadialGradient(cx - r*.3, cy - r*.3, r*.1, cx, cy, r); g.addColorStop(0, slate[0]); g.addColorStop(1, slate[1]);
+    c.fillStyle = g; c.beginPath(); c.arc(cx, cy, r, 0, Math.PI*2); c.fill();
+    c.strokeStyle = "rgba(0,0,0,.3)"; c.lineWidth = lw;
+    for (let i = 0; i < 16; i++) { const a = i/16*Math.PI*2; c.beginPath(); c.moveTo(cx, cy); c.lineTo(cx + Math.cos(a)*r, cy + Math.sin(a)*r); c.stroke(); }
+    for (const f of [.4, .7]) { c.beginPath(); c.arc(cx, cy, r*f, 0, Math.PI*2); c.stroke(); }
+    c.fillStyle = "#3A3029"; c.beginPath(); c.arc(cx, cy, S*.07, 0, Math.PI*2); c.fill();
+  }
+
+  function dirtPath(c, x, y, S, v){
+    c.fillStyle = T.path; c.fillRect(x, y, S, S);
+    const r = rng(701 + v); c.fillStyle = T.pathDark;
+    for (let i = 0; i < 5; i++) { c.beginPath(); c.arc(x + S*(.1 + .8*r()), y + S*(.1 + .8*r()), S*(.02 + .02*r()), 0, 7); c.fill(); }
+  }
+
   function bandRects(x, y, S, nb, t = 0.4){
     const a = S*(0.5 - t/2), out = [];
     const any = nb.n || nb.e || nb.s || nb.w;
@@ -343,7 +414,8 @@
       stripeA:"#B4483A", stripeB:"#F1EAD8", stripeC:"#3E7E90", valance:"#8A3125", well:"#A39D92", wellLine:"#6E685E",
       fruitA:"#C8603E", fruitB:"#E0B83C", fruitC:"#7FA048", counter:"#8A6240", counterTop:"#A57A52", counterEdge:"#5A3F28", mug:"#E8E2D2",
       hearth:"#2A211A", surround:"#8E887E", flame1:"#E8892A", flame2:"#F8D35A", glow:"rgba(245,150,50,",
-      flowerA:"#FFFFFF", flowerB:"#F0C93A", flowerC:"#A784C8", grate:"#4A4844" },
+      flowerA:"#FFFFFF", flowerB:"#F0C93A", flowerC:"#A784C8", grate:"#4A4844",
+      path:"#C2AA80", pathDark:"#A48C64", pathEdge:"#B19A72" },
     dark: { sand:"#6B5F48", wetSand:"#574D3A", deep:"#24465A", foam:"#A9C7D6", kerb:"#6A6B70", kerbLine:"#2A2B2F",
       moss:"#3F4F30", mossDark:"#2E3A24", caveWater:"#1F3A47", caveRock:"#55575E", caveRockDark:"#45474D", caveEdge:"#1B1C1F",
       soil:"#4E3F2E", strata1:"#4A4A50", strata2:"#3C3C42", leaf:"#2F4A2A", leafHi:"#44663A", leafEdge:"#1E3019",
@@ -352,7 +424,8 @@
       stripeA:"#8E3A30", stripeB:"#C9BFA8", stripeC:"#2F5F6E", valance:"#5E241D", well:"#6E7077", wellLine:"#3C3D42",
       fruitA:"#B0553A", fruitB:"#C8A23A", fruitC:"#6E8F3A", counter:"#6A4F38", counterTop:"#7E6048", counterEdge:"#3E2E20", mug:"#B9B2A0",
       hearth:"#15110E", surround:"#85827C", flame1:"#E08A2E", flame2:"#F4C74E", glow:"rgba(240,150,60,",
-      flowerA:"#D8D2C0", flowerB:"#C9B24A", flowerC:"#9A7FB8", grate:"#2A2B2F" }
+      flowerA:"#D8D2C0", flowerB:"#C9B24A", flowerC:"#9A7FB8", grate:"#2A2B2F",
+      path:"#5A4A36", pathDark:"#46392A", pathEdge:"#4F412F" }
   };
   let T = TS.light;
 
@@ -507,6 +580,16 @@
   const cl01 = t => t < 0 ? 0 : t > 1 ? 1 : t;
 
   function edgeStyle(kind, style){
+    if (kind === "path") {
+      const D = hexRgb(T.path), Dk = hexRgb(T.pathDark), E = hexRgb(T.pathEdge);
+      return { amp: .14, shade(f, u, v) {
+        if (f < .4) return null;
+        const n = vnoise(u*6, v*6, 31), pebble = vnoise(u*14, v*14, 32) > .8;
+        const col = pebble ? Dk : mixRgb(D, Dk, n > .6 ? (n - .6)*1.6 : 0);
+        if (f < .5) return [...E, 255*cl01((f - .4)/.1)*(.55 + .45*n)];
+        return [...col, 255];
+      } };
+    }
     if (kind === "water") {
       const moss = style === "moss", W = hexRgb(moss ? T.caveWater : P.water), Dp = hexRgb(moss ? T.caveEdge : T.deep), F = hexRgb(T.foam),
         Sd = hexRgb(T.sand), Ws = hexRgb(T.wetSand), K = hexRgb(T.kerb), KL = hexRgb(T.kerbLine), M = hexRgb(T.moss), MD = hexRgb(T.mossDark);
@@ -568,14 +651,14 @@
 
   const LOOKS = {
     floor: [["grass", "Grass"], ["cobble", "Cobblestones"], ["boards", "Floorboards"], ["carpet", "Carpet"], ["rock", "Rock"],
-      ["bridge", "Plank bridge"], ["bridge-stone", "Stone bridge"], ["bridge-rope", "Rope bridge"]],
+      ["bridge", "Plank bridge"], ["bridge-stone", "Stone bridge"], ["bridge-rope", "Rope bridge"], ["path", "Dirt path"], ["wall-walk", "Wall-walk"], ["stairs", "Stairs"]],
     difficult: [["mud", "Mud"], ["wet-cobble", "Wet cobblestones"], ["junk", "Rubbish"], ["broken-pavement", "Broken pavement"], ["cracked-boards", "Cracked floorboards"], ["debris", "Rocky debris"],
       ["bridge-broken", "Damaged bridge"]],
-    wall: [["roof", "Roof"], ["brick", "Brick"], ["wood", "Wooden wall"], ["cave", "Cave wall"], ["tree", "Tree"], ["dead-tree", "Dead tree"], ["fireplace", "Fireplace"]],
+    wall: [["roof", "Roof"], ["brick", "Brick"], ["battlement", "Battlements"], ["wood", "Wooden wall"], ["cave", "Cave wall"], ["tree", "Tree"], ["dead-tree", "Dead tree"], ["fireplace", "Fireplace"]],
     low: [["crumbled", "Crumbled wall"], ["fence", "Fence"], ["stump", "Tree stump"], ["bush", "Bushes"], ["log", "Fallen tree"], ["table", "Table"], ["chair", "Chair"], ["barrel", "Barrel"], ["crate", "Crate"],
-      ["counter", "Bar counter"], ["stall", "Market stall"], ["well", "Well"], ["fountain", "Fountain"]]
+      ["counter", "Bar counter"], ["merlons", "Merlons"], ["stall", "Market stall"], ["well", "Well"], ["fountain", "Fountain"]]
   };
-  const PIECES = new Set(["stump", "bush", "log", "table", "chair", "barrel", "crate", "dead-tree", "roof", "tree", "stall", "well", "fountain", "fireplace"]);
+  const PIECES = new Set(["tower", "stump", "bush", "log", "table", "chair", "barrel", "crate", "dead-tree", "roof", "tree", "stall", "well", "fountain", "fireplace"]);
   const BRIDGES = new Set(["bridge", "bridge-stone", "bridge-rope", "bridge-broken"]);
   const THEMES = [
     { id: "plain", name: "Plain" },
@@ -605,7 +688,7 @@
   function flat(look) {
     return { grass: P.grass, cobble: P.cobble, boards: P.wood, carpet: P.carpet, rock: P.rockFloor, mud: P.mud, "wet-cobble": P.cobble, junk: P.cobble,
       "broken-pavement": Q.dirt, "cracked-boards": P.wood, debris: P.rock, brick: P.wall, wood: Q.wallWood, roof: rgb(roofColours().terracotta.base),
-      cave: T.caveRock, tree: T.leaf, fireplace: P.wall, bridge: T.plank, "bridge-rope": T.plank, "bridge-broken": T.plank, "bridge-stone": T.slab }[look];
+      cave: T.caveRock, tree: T.leaf, fireplace: P.wall, bridge: T.plank, "bridge-rope": T.plank, "bridge-broken": T.plank, "bridge-stone": T.slab, battlement: T.slab, path: T.path, "wall-walk": T.slab, merlons: T.parapet, stairs: T.slab, tower: T.parapet }[look];
   }
 
   function drawSquare(c, look, floor, x, y, S, v, nb) {
@@ -619,6 +702,12 @@
       case "cracked-boards": return crackedBoards(c, x, y, S, v);
       case "debris": return debris(c, x, y, S, v, base);
       case "brick": return brickWall(c, x, y, S, v);
+      case "battlement": return battlement(c, x, y, S, v, nb);
+      case "merlons": return battlement(c, x, y, S, v, nb, { depth: .42 });
+      case "wall-walk": return battlement(c, x, y, S, v, nb, { merlons: false });
+      case "stairs": return stairs(c, x, y, S, nb.down);
+      case "tower": return base(c, x, y, S, v);
+      case "path": return dirtPath(c, x, y, S, v);
       case "roof": return base(c, x, y, S, v);
       case "roof:terracotta": case "roof:slate": case "roof:thatch": case "roof:shingle": return roofTile(c, x, y, S, look.slice(5));
       case "wood": return woodWall(c, x, y, S, v);
@@ -642,7 +731,7 @@
 
   const cache = { key: "", map: new Map() };
   function squareImage(look, floor, v, nb, S, dpr) {
-    const k = `${look}|${floor}|${v}|${+!!nb.n}${+!!nb.e}${+!!nb.s}${+!!nb.w}`;
+    const k = `${look}|${floor}|${v}|${+!!nb.n}${+!!nb.e}${+!!nb.s}${+!!nb.w}${nb.down || ""}`;
     let img = cache.map.get(k);
     if (img) return img;
     const px = Math.max(1, Math.round(S * dpr));
@@ -663,6 +752,25 @@
       return l === look;
     };
     if (look === "carpet" && g.hex) return {};
+    if (look === "battlement") {
+      const wall = (nx, ny) => !g.inBounds(nx, ny) || g.get(nx, ny) === "wall";
+      return { n: wall(x, y - 1), s: wall(x, y + 1), w: wall(x - 1, y), e: wall(x + 1, y) };
+    }
+    if (look === "merlons" || look === "wall-walk") {
+
+      const h = g.groundAt(x, y), up = (nx, ny) => !g.inBounds(nx, ny) || g.groundAt(nx, ny) >= h - FEET ||
+        (g.get(nx, ny) === "wall" && ["battlement", "tower"].includes(lookAt(g, nx, ny)));
+      return { n: up(x, y - 1), s: up(x, y + 1), w: up(x - 1, y), e: up(x + 1, y) };
+    }
+    if (look === "stairs") {
+      const h = g.groundAt(x, y), sides = [["s", 0, 1, "n"], ["n", 0, -1, "s"], ["e", 1, 0, "w"], ["w", -1, 0, "e"]]
+        .filter(([, dx, dy]) => g.inBounds(x + dx, y + dy) && g.get(x + dx, y + dy) !== "wall")
+        .map(([d, dx, dy, opp]) => ({ d, opp, h: g.groundAt(x + dx, y + dy), stair: lookAt(g, x + dx, y + dy) === "stairs" }));
+      const lower = sides.filter(n => n.stair && n.h < h).sort((a, b) => b.h - a.h)[0];
+      if (lower) return { down: lower.d };
+      const top = sides.filter(n => n.h > h).sort((a, b) => b.h - a.h)[0];
+      return { down: top ? top.opp : "s" };
+    }
     if (look === "carpet") return { n: !same(x, y - 1), s: !same(x, y + 1), w: !same(x - 1, y), e: !same(x + 1, y) };
     if (look !== "fence" && look !== "crumbled" && look !== "counter" || g.hex) return {};
     return { n: same(x, y - 1), s: same(x, y + 1), w: same(x - 1, y), e: same(x + 1, y) };
@@ -808,6 +916,7 @@
       }
       const at = i => look(i % W, (i - i % W) / W);
 
+      if (!g.hex) for (const b of buildings(cand, i => g.tiles[i] === "wall" && at(i) === "tower", W, used)) list.push({ ...b, kind: "tower" });
       const blds = buildings(cand, i => g.tiles[i] === "wall" && at(i) === "roof", W, used);
       if (!g.hex) list.push(...blds);
       else for (const b of blds) for (const k of b.cells) roofMaterial.set((k - k % 100000) / 100000 * W + k % 100000, b.material);
@@ -863,6 +972,7 @@
       case "barrel": return barrel(c, px, py, S, p.v);
       case "crate": return crate(c, px, py, S, p.v);
       case "roof": return drawRoof(c, p, px, py, S);
+      case "tower": return towerTop(c, px, py, p.w, p.h, S);
       case "tree": return p.w === 2 ? livingTree(c, px + S, py + S, S * 0.98, p.v, S) : livingTree(c, px + S / 2, py + S / 2, S * 0.5, p.v, S);
       case "stall": return stall(c, px, py, p.w, p.h, S, (p.x + p.y) % 2);
       case "well": return well(c, px, py, S);
@@ -887,7 +997,8 @@
     if (cache.key !== k) { cache.key = k; cache.map.clear(); edges.clear(); }
   }
 
-  const WATER = 1, PIT = 2, CAVE = 4;
+  const WATER = 1, PIT = 2, CAVE = 4, PATH = 8;
+  const FEET = 5;
   const regionCache = { grid: null, rev: -1, theme: "", cls: null, axis: null };
   function regions(g) {
     if (regionCache.grid === g && regionCache.rev === g.rev && regionCache.theme === g.theme) return regionCache;
@@ -898,6 +1009,7 @@
       if (t === "water") cls[i] = WATER;
       else if (t === "pit") cls[i] = PIT;
       else if (t === "wall" && (own || th.wall) === "cave") cls[i] = CAVE;
+      else if (own === "path") cls[i] = PATH;
       else if (own && BRIDGES.has(own)) bridge.push(i);
     }
     if (bridge.length) {
@@ -961,6 +1073,113 @@
     return img;
   }
 
+  function heightShadows(ctx, g, x, y, px, py, S) {
+    const h = g.groundAt(x, y), rounded = (nx, ny) => g.roundCorners && isRoundable(g, nx, ny) ? roundedCorners(g, nx, ny) : 0;
+    const shade = rise => [S * Math.min(.55, .15 + rise / 80), Math.min(.42, .14 + rise / 100)];
+
+    const SIDE = { "0,-1": 4 | 8, "1,0": 1 | 8, "0,1": 1 | 2, "-1,0": 2 | 4 };
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      if (!g.inBounds(x + dx, y + dy) || g.get(x + dx, y + dy) === "wall") continue;
+      const rise = g.groundAt(x + dx, y + dy) - h;
+      if (rise < 10) continue;
+      const [w, a] = shade(rise), r = rounded(x + dx, y + dy);
+
+      if (r & SIDE[`${dx},${dy}`]) continue;
+      const x0 = dx > 0 ? px + S : px, y0 = dy > 0 ? py + S : py;
+      const gr = dx ? ctx.createLinearGradient(x0, 0, x0 - dx * w, 0) : ctx.createLinearGradient(0, y0, 0, y0 - dy * w);
+      gr.addColorStop(0, `rgba(0,0,0,${a})`); gr.addColorStop(1, "rgba(0,0,0,0)");
+      ctx.fillStyle = gr;
+      if (dx) ctx.fillRect(dx > 0 ? px + S - w : px, py, w, S); else ctx.fillRect(px, dy > 0 ? py + S - w : py, S, w);
+    }
+    if (!g.roundCorners) return;
+
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy, r = (dx || dy) && g.inBounds(nx, ny) ? rounded(nx, ny) : 0;
+      if (!r) continue;
+      const rise = g.groundAt(nx, ny) - h;
+      if (rise < 10) continue;
+      const [w, a] = shade(rise), qx = px + dx * S, qy = py + dy * S;
+      for (const [bit, cx, cy, sx, sy] of [[1, qx + S, qy + S, -1, -1], [2, qx, qy + S, 1, -1], [4, qx, qy, 1, 1], [8, qx + S, qy, -1, 1]]) {
+        if (!(r & bit)) continue;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(px, py, S, S); ctx.clip();
+        ctx.beginPath(); ctx.rect(sx < 0 ? cx - S - w : cx, sy < 0 ? cy - S - w : cy, S + w, S + w); ctx.clip();
+        const gr = ctx.createRadialGradient(cx, cy, S, cx, cy, S + w);
+        gr.addColorStop(0, `rgba(0,0,0,${a})`); gr.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = gr;
+        ctx.beginPath(); ctx.arc(cx, cy, S + w, 0, Math.PI * 2); ctx.arc(cx, cy, S, 0, Math.PI * 2, true); ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  function isRoundable(g, x, y) {
+    if (!g.heights || !g.groundAt(x, y)) return false;
+    const l = lookAt(g, x, y);
+    return l === "merlons" || l === "battlement";
+  }
+
+  function roundedCorners(g, x, y) {
+    const h = g.groundAt(x, y), low = (nx, ny) => g.inBounds(nx, ny) && g.get(nx, ny) !== "wall" && g.groundAt(nx, ny) < h;
+    const n = low(x, y - 1), e = low(x + 1, y), s = low(x, y + 1), w = low(x - 1, y);
+    return (n && w ? 1 : 0) | (n && e ? 2 : 0) | (s && e ? 4 : 0) | (s && w ? 8 : 0);
+  }
+
+  function drawRounded(ctx, g, x, y, img, mask, look, under, px, py, S, dpr) {
+    ctx.drawImage(squareImage(under, under, variant(x, y), {}, S, dpr), px, py, S, S);
+
+    const arcs = [[1, px + S, py + S, Math.PI, Math.PI * 1.5], [2, px, py + S, Math.PI * 1.5, Math.PI * 2], [4, px, py, 0, Math.PI / 2], [8, px + S, py, Math.PI / 2, Math.PI]];
+
+    let low = Infinity;
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) if (g.inBounds(x + dx, y + dy) && g.get(x + dx, y + dy) !== "wall") low = Math.min(low, g.groundAt(x + dx, y + dy));
+    const rise = g.groundAt(x, y) - (low === Infinity ? 0 : low);
+    if (rise >= 10) {
+      const w = S * Math.min(.55, .15 + rise / 80), a = Math.min(.42, .14 + rise / 100);
+      for (const [bit, cx, cy] of arcs) {
+        if (!(mask & bit)) continue;
+        ctx.save(); ctx.beginPath(); ctx.rect(px, py, S, S); ctx.clip();
+        const gr = ctx.createRadialGradient(cx, cy, S, cx, cy, S + w);
+        gr.addColorStop(0, `rgba(0,0,0,${a})`); gr.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = gr; ctx.beginPath(); ctx.arc(cx, cy, S + w, 0, Math.PI * 2); ctx.arc(cx, cy, S, 0, Math.PI * 2, true); ctx.fill();
+        ctx.restore();
+      }
+    }
+    ctx.save();
+    ctx.beginPath();
+    const corner = arcs.find(a => mask & a[0]);
+    if ((mask & (mask - 1)) === 0 && corner) { ctx.moveTo(corner[1], corner[2]); ctx.arc(corner[1], corner[2], S, corner[3], corner[4]); ctx.closePath(); }
+    else ctx.arc(px + S / 2, py + S / 2, S / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(img, px, py, S, S);
+    ctx.restore();
+    if (look !== "merlons" && look !== "battlement") {
+      if (corner) { ctx.strokeStyle = "rgba(0,0,0,.4)"; ctx.lineWidth = Math.max(1, S / 24); ctx.beginPath(); ctx.arc(corner[1], corner[2], S - ctx.lineWidth / 2, corner[3], corner[4]); ctx.stroke(); }
+      return;
+    }
+    if (!corner || (mask & (mask - 1))) return;
+
+    const t = S * (look === "merlons" ? .42 : .26), lw = Math.max(1, S / 48), [, cx, cy, a0, a1] = corner;
+    ctx.lineWidth = t; ctx.strokeStyle = T.parapet;
+    ctx.beginPath(); ctx.arc(cx, cy, S - t / 2, a0, a1); ctx.stroke();
+    ctx.strokeStyle = "rgba(0,0,0,.28)"; ctx.stroke();
+    const L = (S - t / 2) * Math.PI / 2, seg = L / 5;
+    ctx.setLineDash([seg * .6, seg * .4]); ctx.lineDashOffset = -seg * .2; ctx.strokeStyle = T.parapetTop; ctx.lineWidth = t * .98;
+    ctx.beginPath(); ctx.arc(cx, cy, S - t / 2, a0, a1); ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = lw * 1.5; ctx.beginPath(); ctx.arc(cx, cy, S - lw, a0, a1); ctx.stroke();
+  }
+
+  function floorNear(g, x, y, floor) {
+    const n = {};
+    for (const [dx, dy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      if (!g.inBounds(x + dx, y + dy)) continue;
+      const l = g.lookAt(x + dx, y + dy), f = l == null ? (g.get(x + dx, y + dy) === "floor" ? floor : null) : FLOOR_FN[l] ? l : null;
+      if (f) n[f] = (n[f] || 0) + 1;
+    }
+    let best = floor, most = n[floor] || 0;
+    for (const f in n) if (n[f] > most) { best = f; most = n[f]; }
+    return best;
+  }
+
   function drawCell(ctx, g, x, y, S, dpr, px, py, size = S) {
     if (hexMode !== !!g.hex) { hexMode = !!g.hex; cache.map.clear(); }
     const t = g.get(x, y), th = themeOf(g), floor = th.floor;
@@ -987,14 +1206,17 @@
       return true;
     }
     const R = regions(g), i = y * g.width + x, own = R.cls[i], look = lookAt(g, x, y), v = variant(x, y);
-    const isBridge = BRIDGES.has(look), layers = [["water", WATER, th.shore], ["pit", PIT, th.rim], ["cave", CAVE, "cave"]];
+    const isBridge = BRIDGES.has(look), layers = [["path", PATH, "dirt"], ["water", WATER, th.shore], ["pit", PIT, th.rim], ["cave", CAVE, "cave"]];
 
     if (own || isBridge || look === "cave") {
       ctx.drawImage(squareImage(floor, floor, v, {}, size, dpr), px, py, size, size);
       for (const [kind, bit, style] of layers) if (own & bit) ctx.drawImage(edgeAt(kind, style, maskAt(g, R.cls, x, y, bit), x, y, size, dpr), px, py, size, size);
     } else {
       const fv = FLOOR_FN[look] ? floorVariant(x, y) : v;
-      ctx.drawImage(squareImage(look, floor, fv, joins(g, x, y, look), size, dpr), px, py, size, size);
+      const img = squareImage(look, FLOOR_FN[look] ? floor : floorNear(g, x, y, floor), fv, joins(g, x, y, look), size, dpr);
+      const round = g.roundCorners && isRoundable(g, x, y) ? roundedCorners(g, x, y) : 0;
+      if (round) drawRounded(ctx, g, x, y, img, round, look, floorNear(g, x, y, floor), px, py, size, dpr);
+      else ctx.drawImage(img, px, py, size, size);
     }
 
     if (t !== "wall") for (const [kind, bit, style] of layers) {
@@ -1002,6 +1224,8 @@
       const m = maskAt(g, R.cls, x, y, bit);
       if (m) ctx.drawImage(edgeAt(kind, style, m, x, y, size, dpr), px, py, size, size);
     }
+
+    if (g.heights) heightShadows(ctx, g, x, y, px, py, size);
 
     if (isBridge) {
       const same = (dx, dy) => g.inBounds(x + dx, y + dy) && BRIDGES.has(lookAt(g, x + dx, y + dy));

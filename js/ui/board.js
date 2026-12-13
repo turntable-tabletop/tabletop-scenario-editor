@@ -305,7 +305,7 @@
       const map = moveMap(app, c);
       const z = app.moveHeight(c);
       for (const p of map.spaces()) {
-        if (p.z === z && map.canStop(p.x, p.y, z) && (p.x !== c.x || p.y !== c.y || z !== c.z)) add(p.x, p.y, REACH);
+        if (p.z === map.floorZ(p.x, p.y, z) && map.canStop(p.x, p.y, z) && (p.x !== c.x || p.y !== c.y || p.z !== c.z)) add(p.x, p.y, REACH);
       }
       const hc = app.hoverCell;
       if (hc && map.canStop(hc.x, hc.y, z) && (app.battle.creaturesAt(hc.x, hc.y).every(o => o === c || app.battle.sharesSpace(c, o)) || (hc.x === c.x && hc.y === c.y))) {
@@ -567,6 +567,7 @@
       const D = w.size * S, h = D * 0.44, lw = Math.max(1, S / 24);
       ctx.save();
       ctx.translate(cx, cy);
+      ctx.rotate({ n: 0, e: Math.PI / 2, s: Math.PI, w: -Math.PI / 2 }[w.facing] || 0);
       ctx.lineJoin = "round"; ctx.lineCap = "round";
       const wood = "#a87a4a", dark = "rgba(28, 20, 14, .9)", iron = "#4b5560";
       const wheels = (dx, dy, r) => { ctx.fillStyle = "#2c2118"; for (const sx of [-1, 1]) for (const sy of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sx * dx, sy * dy, r * 0.45, r, 0, 0, Math.PI * 2); ctx.fill(); } };
@@ -896,7 +897,7 @@
       if (c.id === app.selectedId) classes.push("selected");
       if (c.id === app.pickedUpId) classes.push("picked");
       if (c.controller === "player") classes.push("mine");
-      if (c.z > 0) classes.push("aloft");
+      if (Arena.Geometry.aloft(c)) classes.push("aloft");
       if (c.features?.some(f => f.sharesSpace)) classes.push("swarm");
       const riding = app.phase === "setup" ? !!c.mountId : !!c.mountedOn;
       if (riding) classes.push("riding");
@@ -1049,7 +1050,7 @@
       if (t) html = bodyLine(app, hc);
 
       const map = moveMap(app, actor);
-      const z = app.moveHeight(actor);
+      const z = map.floorZ(hc.x, hc.y, app.moveHeight(actor));
       if (map.canStop(hc.x, hc.y, z) && (hc.x !== actor.x || hc.y !== actor.y || z !== actor.z)) {
         const path = map.pathTo(hc.x, hc.y, z);
         const provokers = provokersAlong(app.battle, actor, path);

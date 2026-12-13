@@ -271,7 +271,7 @@
     if (!list?.length) return;
     battle._collapses = [];
     for (const { x, y, under, by } of list) {
-      for (const c of battle.combatants.filter(c => !c.dead && !(c.z > 0) && !R().isRemoved(c) && battle.covers(c, x, y))) {
+      for (const c of battle.combatants.filter(c => !c.dead && !Arena.Geometry.aloft(c) && !R().isRemoved(c) && battle.covers(c, x, y))) {
         if (under === "water") { battle.log(`${c.name} plunges into the water.`, { actor: c }); continue; }
         if (under !== "pit") continue;
         if (!battle.fullyOverPit(c)) { battle.pitAfterPush(c, by); continue; }

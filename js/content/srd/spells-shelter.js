@@ -62,7 +62,7 @@
     const far = { x: p.x + (p.x - actor.x) * 40, y: p.y + (p.y - actor.y) * 40 };
     return Arena.Walls.lineFrom(p, far, 20).filter(q => battle.grid.inBounds(q.x, q.y) && battle.grid.isWater(q.x, q.y));
   }
-  const inWater = (battle, c) => !(c.z > 0) && G().footprint(c.x, c.y, c.size || 1).some(q => battle.grid.isWater(q.x, q.y));
+  const inWater = (battle, c) => !Arena.Geometry.aloft(c) && G().footprint(c.x, c.y, c.size || 1).some(q => battle.grid.isWater(q.x, q.y));
 
   Arena.Effects.add({
     tinyHutKeeper: {

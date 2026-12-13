@@ -14,8 +14,8 @@
     name: "Levitating", levitates: true,
     text: "Hangs in the air. It can only move by pushing off a wall or the ceiling (climbing: double cost); if it cast the spell on itself, it can rise or sink up to 20 ft as part of its move. Floats gently down when the spell ends.",
     onRemove(battle, c) {
-      if (!(c.z > 0) || R().canFly(c)) return;
-      c.z = 0;
+      if (!Arena.Geometry.aloft(c) || R().canFly(c)) return;
+      c.z = battle.grid.standZ(c.x, c.y, c.size);
       if (!battle.canStandAt(c, c.x, c.y, 0)) { const spot = battle.nearestFreeSquare(c); if (spot) { c.x = spot.x; c.y = spot.y; } }
       battle.log(`${c.name} floats down to the ground.`, { actor: c });
     }

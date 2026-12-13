@@ -344,7 +344,7 @@
       choose: {
         title: "Which insect?",
         options: () => [{ id: "spider", label: "Spider (web bolts)" }, { id: "wasp", label: "Wasp (flies)" }, { id: "centipede", label: "Centipede (venomous spew)" }],
-        ai: (b, a) => b.enemiesOf(a).some(e => R().isActive(e) && e.z > 0) ? "wasp" : "spider"
+        ai: (b, a) => b.enemiesOf(a).some(e => R().isActive(e) && Arena.Geometry.aloft(e)) ? "wasp" : "spider"
       },
       make: (actor, slot, form) => [giantInsect(actor, slot, form || "spider")],
       perRound: (actor, slot) => hitAvg(`1d6+${3 + slot}+1d4`, Math.floor(slot / 2))
