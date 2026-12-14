@@ -93,8 +93,8 @@
     if (d.kind === "light") return { name: name(d), ac: Arena.Lights.TYPES[d.type].ac, hp: d.hp, maxHp: d.maxHp };
     if (d.kind === "siege") return { name: name(d), ac: Arena.Siege.TYPES[d.type].ac, hp: d.hp, maxHp: d.maxHp };
     if (d.kind === "portcullis") { const m = GATES[d.material]; return { name: m.name, ac: m.ac, hp: d.hp, maxHp: d.maxHp, liftDc: m.dc }; }
-    const m = MATERIALS[d.material], extra = arcane(d) ? 10 : 0;
-    return { name: m.name, ac: m.ac, hp: d.hp, maxHp: d.maxHp, forceDc: Math.max(m.dc + extra, d.immovable?.dc || 0), pickDc: LOCKS[d.lock].dc + extra };
+    const m = MATERIALS[d.material];
+    return { name: m.name, ac: m.ac, hp: d.hp, maxHp: d.maxHp, forceDc: Math.max(m.dc, d.immovable?.dc || 0), pickDc: LOCKS[d.lock].dc };
   }
 
   function stateText(d, grid) {
@@ -345,11 +345,13 @@
     }),
     pointAction({
       id: "door-pick", name: "Pick the Lock", pointLabel: d => `Pick the lock (DC ${stats(d).pickDc})`,
-      text: "Utilize action: with Thieves' Tools, make a Dexterity (Sleight of Hand) check against the lock's DC (Inferior 10, Good 15, Superior 20; Arcane Lock +10). On a success the door is unlocked.",
+      text: "Utilize action: with Thieves' Tools, make a Dexterity (Sleight of Hand) check against the lock's DC (Inferior 10, Good 15, Superior 20). On a success the door is unlocked. An Arcane Lock can't be picked: only magic (Knock, Dispel Magic) opens it.",
       summary: () => "Dex (Sleight of Hand) with Thieves' Tools",
       check(battle, actor, d) {
         if (d.kind !== "door") return "Not a door";
         if (!d.locked && arcaneFriend(battle, actor, d)) return "Not locked";
+
+        if (!arcaneFriend(battle, actor, d)) return "Arcane Lock: only magic opens it";
         if (!proficientTools(actor)) return "Needs Thieves' Tools proficiency";
         if (!handles(actor)) return "Can't work a door";
         return true;
@@ -363,14 +365,13 @@
         const r = await battle.abilityCheck(actor, "dex", dc, { skill, label: "Thieves' Tools", bonus: skill ? 0 : actor.prof });
         if (!r.success) return;
         d.locked = false;
-        if (arcane(d)) d.suppressed = true;
         changed(battle);
         battle.log(`${actor.name} picks the lock of the ${name(d).toLowerCase()}.`, { actor });
       }
     }),
     pointAction({
       id: "door-force", name: "Force the Door", pointLabel: d => `Force it open (DC ${stats(d).forceDc})`,
-      text: "Utilize action: force open a locked or barred door within 5 feet with a Strength (Athletics) check (Glass 10, Wood 15, Stone 20, Metal 25; Arcane Lock +10). On a success it bursts open.",
+      text: "Utilize action: force open a locked or barred door within 5 feet with a Strength (Athletics) check (Glass 10, Wood 15, Stone 20, Metal 25; an Arcane Lock doesn't make it harder). On a success it bursts open.",
       summary: () => "Str (Athletics)",
       check(battle, actor, d) {
         if (d.kind !== "door") return "Not a door";
@@ -446,7 +447,7 @@
     const st = stats(d);
 
     const forceChance = battle.checkChance(c, [{ ability: "str", skill: "athletics" }], st.forceDc ?? st.liftDc);
-    const pickChance = d.kind === "door" && proficientTools(c) && !d.barred && handles(c) ? battle.checkChance(c, [{ ability: "dex", skill: "sleight-of-hand" }], st.pickDc) : 0;
+    const pickChance = d.kind === "door" && proficientTools(c) && !d.barred && arcaneFriend(battle, c, d) && handles(c) ? battle.checkChance(c, [{ ability: "dex", skill: "sleight-of-hand" }], st.pickDc) : 0;
     const weapons = battle.actionsOf(c).filter(a => canStrike(a) && !a.tags?.includes("spell") && battle.canUse(c, a) === true && validStrike(battle, c, a, d) === true);
     const hitChance = a => D().chanceToMeet({ bonus: a.attackBonus(c), needed: st.ac, isAttack: true });
     const perAction = a => hitChance(a) * D().average(a.damageExpr(c)) * (IMMUNE.includes(a.weapon?.type) ? 0 : 1) * Math.max(1, c.attacksPerAction || 1);

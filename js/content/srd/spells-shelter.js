@@ -140,7 +140,7 @@
       estimate: () => 0
     },
     {
-      ...base({ name: "Control Water", level: 4, concentration: true, text: "Concentration, up to 10 minutes. Pick a water square within 300 ft. Part Water: a 5-ft-wide, 100-ft trench straight away from you through the water, with a muddy bottom (difficult terrain), until the spell ends. Whirlpool: a 25-ft-radius vortex; a creature in the water there (not flying) that enters it or ends its turn in it makes a Strength save: 2d8 Bludgeoning damage and pulled 10 ft toward the centre, or half damage on a success." }),
+      ...base({ name: "Control Water", level: 4, concentration: true, text: "Concentration, up to 10 minutes. Pick a water square within 300 ft. Part Water: a 5-ft-wide, 100-ft trench straight away from you through the water, with a muddy bottom (difficult terrain), until the spell ends. Whirlpool: a 25-ft-radius vortex; a creature in the water there (not flying) that enters it or ends its turn in it is pulled 10 ft toward the centre and makes a Strength save: 2d8 Bludgeoning damage, half on a success. (Needing an action and an Athletics check to swim away isn't simulated.)" }),
       tags: ["spell", "concentration"],
       target: { type: "point", range: 300 },
       pointLabel: () => "Control the water here",
@@ -175,7 +175,8 @@
             const r = D().roll("2d8");
             const amount = s.success ? Math.floor(r.total / 2) : r.total;
             if (amount) await b.dealDamage(t, amount, "bludgeoning", { attacker: actor, detail: `Whirlpool: ${r.text}` });
-            if (!s.success && !t.dead && b.distance(t, { x: p.x, y: p.y, size: 1 }) > 0) await b.push({ x: p.x, y: p.y, size: 1 }, t, 10, true);
+
+            if (!t.dead && b.distance(t, { x: p.x, y: p.y, size: 1 }) > 0) await b.push({ x: p.x, y: p.y, size: 1 }, t, 10, true);
           }
         });
         battle.log(`${actor.name} casts Control Water: a whirlpool churns.`, { actor });

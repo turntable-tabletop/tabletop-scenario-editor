@@ -208,30 +208,33 @@
 
     windWalkCloud: {
       name: "Wind Walk (cloud)", tone: "good", flySpeed: 300, hover: true, noAttacks: true, blocksSpells: true,
-      onlyActions: ["dash", "wind-walk-revert"],
+      onlyActions: ["dash", "wind-walk-revert"], conditionImmune: ["prone"],
       resist: () => ["bludgeoning", "piercing", "slashing"],
-      text: "A wisp of cloud (Wind Walk): Fly Speed 300 ft (hover), Resistance to Bludgeoning, Piercing and Slashing damage. Its only actions are Dash and a Magic action to begin turning back (1 minute, Incapacitated).",
+      text: "A wisp of cloud (Wind Walk): Fly Speed 300 ft (hover), Resistance to Bludgeoning, Piercing and Slashing damage, can't be knocked Prone. Its only actions are Dash and a Magic action to begin turning back (1 minute, Stunned).",
       grantsActions: (e, c) => [{
         id: "wind-walk-revert", name: "Wind Walk: begin turning back", cost: "action", tags: ["spell-rider"], target: { type: "none" },
-        text: "Magic action: start turning back into your normal form. It takes 1 minute (10 rounds), Incapacitated and unable to move.",
+        text: "Magic action: start turning back into your normal form. It takes 1 minute (10 rounds), Stunned and unable to move.",
         async run(battle, actor) { startShift(battle, actor, e, "normal"); },
         estimate: () => 0
       }]
     },
     windWalkSolid: {
       name: "Wind Walk", tone: "good",
-      text: "Wind Walk is still running: a Magic action starts turning back into a cloud (1 minute, Incapacitated).",
+      text: "Wind Walk is still running: a Magic action starts turning back into a cloud (1 minute, Stunned).",
       grantsActions: (e, c) => [{
         id: "wind-walk-cloud", name: "Wind Walk: begin turning into a cloud", cost: "action", tags: ["spell-rider"], target: { type: "none" },
-        text: "Magic action: start turning back into a cloud. It takes 1 minute (10 rounds), Incapacitated and unable to move.",
+        text: "Magic action: start turning back into a cloud. It takes 1 minute (10 rounds), Stunned and unable to move.",
         async run(battle, actor) { startShift(battle, actor, e, "cloud"); },
         estimate: () => 0
       }]
     },
     windWalkShifting: {
-      name: "Wind Walk (changing form)", tone: "bad", incapacitated: true, speedZero: true, hover: true,
+
+      name: "Wind Walk (changing form)", tone: "bad", incapacitated: true, speedZero: true, hover: true, condition: true, conditionKey: "stunned",
       label: e => `Wind Walk: ${e.data.to === "cloud" ? "becoming a cloud" : "taking shape"} (${e.data.left} rounds)`,
-      text: "Changing form (Wind Walk): Incapacitated and can't move until it's done.",
+      text: "Changing form (Wind Walk): Stunned (attacks against it have Advantage, it fails Strength and Dexterity saves) and can't move until it's done.",
+      targetMods(ctx) { ctx.adv("target is Stunned (Wind Walk)"); },
+      saveMods(ctx) { if (ctx.ability === "str" || ctx.ability === "dex") ctx.autoFail = true; },
       onTurnEnd(battle, c, e) {
         if (--e.data.left > 0) { battle.changed(); return; }
         battle.removeEffect(c, e);
@@ -429,7 +432,7 @@
       estimate: () => 0
     },
     prefightOnly({
-      name: "Wind Walk", level: 6, text: "Cast before the fight (1 minute): you and up to ten allies begin as clouds. Fly Speed 300 ft (hover), Resistance to Bludgeoning, Piercing and Slashing damage; the only actions are Dash and a Magic action to turn back, which takes 1 minute (10 rounds) Incapacitated and unable to move. Later a Magic action (and another minute) turns you back into a cloud.",
+      name: "Wind Walk", level: 6, text: "Cast before the fight (1 minute): you and up to ten allies begin as clouds. Fly Speed 300 ft (hover), Resistance to Bludgeoning, Piercing and Slashing damage; the only actions are Dash and a Magic action to turn back, which takes 1 minute (10 rounds) Stunned and unable to move. Later a Magic action (and another minute) turns you back into a cloud.",
       extra: {
         prefightChoices: () => [{ id: "party", label: "You and up to 10 allies" }, { id: "self", label: "Just you" }],
         prefight(battle, c, slot, choice) {

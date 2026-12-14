@@ -36,9 +36,8 @@
 
     { id: "ability-score-improvement", name: "Ability Score Improvement", category: "general", source: "SRD", arena: "full", repeatable: true,
       text: "+2 to one ability score, or +1 to two (max 20)." },
-    { id: "grappler", name: "Grappler", category: "general", source: "SRD", arena: "partial", plus: plus1(["str", "dex"]), needs: { abilities: ["str", "dex"], min: 13 },
-      text: "Once per turn, an Unarmed Strike hit can also grapple. Advantage on attacks against creatures you grapple.",
-      missing: "Moving a grappled creature (dragging isn't in the arena yet)." },
+    { id: "grappler", name: "Grappler", category: "general", source: "SRD", arena: "full", plus: plus1(["str", "dex"]), needs: { abilities: ["str", "dex"], min: 13 },
+      text: "Once per turn, an Unarmed Strike hit can also grapple. Advantage on attacks against creatures you grapple. Moving a grappled creature your size or smaller costs no extra movement." },
 
     { id: "fs-archery", name: "Archery", category: "fightingStyle", source: "SRD", arena: "full", needs: { fightingStyle: true }, text: "+2 to attack rolls with ranged weapons." },
     { id: "fs-defense", name: "Defense", category: "fightingStyle", source: "SRD", arena: "full", needs: { fightingStyle: true }, text: "+1 AC while wearing armor." },
@@ -93,7 +92,7 @@
     text("ability-score-improvement", "Ability Score Improvement", featText("ability-score-improvement")),
 
     {
-      id: "grappler", name: "Grappler", text: featText("grappler"),
+      id: "grappler", name: "Grappler", text: featText("grappler"), fastWrestler: true,
       attackerMods(ctx) { if (ctx.target.effects.some(e => e.key === "grappled" && e.sourceId === ctx.attacker.id)) ctx.adv("Grappler"); },
 
       async onAttackHit(h) {

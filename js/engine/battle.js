@@ -1054,7 +1054,9 @@
 
     dragSlows(c) {
       const rank = R().sizeRank;
-      return this.grappledBy(c).some(t => !(rank(t) === 0 || rank(t) <= rank(c) - 2));
+
+      const fast = c.features.some(f => f.fastWrestler);
+      return this.grappledBy(c).some(t => !(rank(t) === 0 || rank(t) <= rank(c) - 2 || (fast && rank(t) <= rank(c))));
     }
 
     async dragAlong(c, before, dragged) {
@@ -1295,8 +1297,15 @@
       const bound = R().effectDefs(c).find(x => x.def.noTeleport);
       if (bound) { this.log(`${c.name} can't teleport (${bound.def.name}).`, { actor: c }); return false; }
 
-      const ward = this.zones.find(z => z.noTeleportAcross && this.inZone(z, c) !== this.inZone(z, c, { x, y, z }));
+      const dest = { x, y, z };
+      const ward = this.zones.find(zn => zn.noTeleportAcross && this.inZone(zn, c) !== this.inZone(zn, c, dest));
       if (ward) { this.log(`${c.name} can't teleport across the ${ward.name}.`, { actor: c }); return false; }
+
+      const cage = this.zones.find(zn => zn.teleportOutSave && zn.blocksExit?.(c) && this.inZone(zn, c) && !this.inZone(zn, c, dest));
+      if (cage) {
+        const s = await this.savingThrow(c, cage.teleportOutSave.ability, cage.teleportOutSave.dc, { label: cage.name, by: this.byId(cage.ownerId) || null });
+        if (!s.success) { this.log(`${c.name} fails to teleport out of the ${cage.name}: the magic is wasted.`, { actor: c }); return false; }
+      }
       const before = { x: c.x, y: c.y, z: c.z, size: c.size };
       c._teleportedFrom = before;
       c.x = x; c.y = y; c.z = z;

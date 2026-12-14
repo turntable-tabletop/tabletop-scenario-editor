@@ -15,7 +15,7 @@
     { id: "superior-darkvision", name: "Drow Darkvision", senses: { darkvision: 120 }, text: "Your Darkvision reaches 120 feet." },
 
     text("draconic-ancestry", "Draconic Ancestry", "Your dragon ancestry sets your breath weapon's damage type and your resistance."),
-    text("breath-weapon", "Breath Weapon", "Replace one attack of the Attack action with a 15-ft cone or 30-ft line of energy: Dexterity save (DC 8 + Con + proficiency), 1d10 damage (2d10 at level 5), half on a success."),
+    text("breath-weapon", "Breath Weapon", "Replace one attack of the Attack action with a 15-ft cone or 30-ft line of energy: Dexterity save (DC 8 + Con + proficiency), 1d10 damage (2d10 at level 5, 3d10 at 11, 4d10 at 17), half on a success."),
     text("draconic-resistance", "Damage Resistance", "Resistance to your ancestry's damage type (already included)."),
 
     {
@@ -122,7 +122,7 @@
           if (battle.distance(actor, { x: point.x, y: point.y, size: 1 }) > 30) return "Out of range";
           return Arena.Geometry.lineOfSight(battle.grid, actor, { x: point.x, y: point.y, size: 1 }) ? true : "No line of sight";
         },
-        async run(battle, actor, sel) { battle.teleport(actor, sel.point.x, sel.point.y); }
+        async run(battle, actor, sel) { await battle.teleport(actor, sel.point.x, sel.point.y); }
       }]
     },
     {

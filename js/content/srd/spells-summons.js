@@ -91,7 +91,8 @@
     }));
     return spirit({
       id: "giant-insect-" + form, name: `Giant ${cap(form)}`, type: "Large Beast", size: 2, summonKind: "insect",
-      ac: 11 + L, hp: 30 + 10 * (L - 4), speed: 40, fly: form === "wasp" ? 40 : 0, prof: owner.prof,
+
+      ac: 11 + L, hp: 30 + 10 * (L - 4), speed: 40, climb: 40, fly: form === "wasp" ? 40 : 0, prof: owner.prof, features: ["monster-spider-climb"],
       abilities: { str: 17, dex: 13, con: 15, int: 4, wis: 14, cha: 3 }, attacksPerAction: Math.floor(L / 2), actions
     });
   }
@@ -145,17 +146,32 @@
     });
   }
 
+  function slamDamage(owner, L, size) {
+    const up = L - 5, mod = Math.max(0, R().casting(owner, Arena.Spells.byId["animate-objects"]).mod || 0);
+    return { 1: `${1 + up}d4+3`, 2: `${2 + up}d6+${3 + mod}`, 3: `${2 + up}d12+${3 + mod}` }[size];
+  }
   function animatedObject(owner, L, size) {
     const c = R().casting(owner, Arena.Spells.byId["animate-objects"]);
-    const up = L - 5;
-    const mod = Math.max(0, c.mod || 0);
-    const dmg = { 1: `${1 + up}d4+3`, 2: `${2 + up}d6+${3 + mod}`, 3: `${2 + up}d12+${3 + mod}` }[size];
+    const dmg = slamDamage(owner, L, size);
     return {
       id: "animated-object", name: "Animated Object", kind: "monster", type: `${size === 1 ? "Medium" : size === 2 ? "Large" : "Huge"} Construct`, size, summonKind: "objects",
       ac: 15, hp: { 1: 10, 2: 20, 3: 40 }[size], speed: 30, prof: owner.prof, saves: [], color: "#7C8590",
       abilities: { str: 16, dex: 10, con: 10, int: 3, wis: 3, cha: 1 }, immune: ["poison", "psychic"], conditionImmune: ["charmed", "exhaustion", "frightened", "paralyzed", "poisoned"],
       actions: [W({ name: "Slam", bonus: c.attack, damage: dmg, type: "force" })]
     };
+  }
+
+  function animateMixes(actor) {
+    const n = Math.max(1, castOf(actor, "animate-objects").mod);
+    const mix = (id, label, size, cost) => {
+      const big = Math.floor(n / cost), sizes = [...Array(big).fill(size), ...Array(n - big * cost).fill(1)];
+      return { id, label: `${label}: ${sizes.map(s => ({ 1: "Medium", 2: "Large", 3: "Huge" })[s]).join(", ")}`, sizes };
+    };
+    return [mix("medium", "Medium objects", 1, 1), ...(n >= 2 ? [mix("large", "Large objects", 2, 2)] : []), ...(n >= 3 ? [mix("huge", "Huge objects", 3, 3)] : [])];
+  }
+
+  function animateDamage(actor, slot, mix) {
+    return mix.sizes.reduce((s, size) => s + hitAvg(slamDamage(actor, slot, size), 1), 0);
   }
 
   const FAMILIAR_FORMS = ["bat", "cat", "frog", "hawk", "lizard", "octopus", "owl", "rat", "raven", "spider", "weasel"];
@@ -340,7 +356,7 @@
   const list = [
     summonSpell({
       name: "Giant Insect", level: 4, range: 60, kind: "insect", summary: "Summon a giant centipede, spider or wasp",
-      text: "Concentration. A Large giant centipede, spider or wasp appears within 60 ft and fights for you, acting right after you. It has AC 11 + the spell's level, 30 hit points (+10 per level above 4th), and makes one Poison Jab (1d6 + 3 + level Piercing plus 1d4 Poison, reach 10 ft) per two spell levels; the centipede can spew venom (Bonus Action, Constitution save or Poisoned), the spider can shoot webs, the wasp flies.",
+      text: "Concentration. A Large giant centipede, spider or wasp appears within 60 ft and fights for you, acting right after you. It has AC 11 + the spell's level, 30 hit points (+10 per level above 4th), and makes one Poison Jab (1d6 + 3 + level Piercing plus 1d4 Poison, reach 10 ft) per two spell levels; the centipede can spew venom (Bonus Action, Constitution save or Poisoned), the spider can shoot webs, the wasp flies. Every form climbs at 40 ft, along walls and ceilings (Spider Climb).",
       choose: {
         title: "Which insect?",
         options: () => [{ id: "spider", label: "Spider (web bolts)" }, { id: "wasp", label: "Wasp (flies)" }, { id: "centipede", label: "Centipede (venomous spew)" }],
@@ -378,10 +394,19 @@
     }),
     summonSpell({
       name: "Animate Objects", level: 5, range: 120, kind: "objects", summary: "Animate objects that fight for you",
-      text: "Concentration. Objects within 120 ft come to life: one Medium object for each point of your spellcasting modifier. Each is a Construct with AC 15, 10 hit points and a Slam (your spell attack bonus, 1d4 + 3 Force damage, +1d4 per slot level above 5th). They act right after you when you command them with a Bonus Action; otherwise they Dodge.",
+      text: "Concentration. Objects within 120 ft come to life, up to your spellcasting modifier in number: a Medium or smaller object counts as one, a Large one as two, a Huge one as three. Each is a Construct with AC 15 and a Slam with your spell attack bonus: Medium 10 hit points, 1d4 + 3 Force; Large 20 hit points, 2d6 + 3 + your modifier; Huge 40 hit points, 2d12 + 3 + your modifier (+1 die per slot level above 5th). They act right after you when you command them with a Bonus Action; otherwise they Dodge.",
       command: { kind: "objects", label: "Animated Objects" },
-      make: (actor, slot) => Array.from({ length: Math.max(1, castOf(actor, "animate-objects").mod) }, () => animatedObject(actor, slot, 1)),
-      perRound: (actor, slot) => hitAvg(`${1 + slot - 5}d4+3`, Math.max(1, castOf(actor, "animate-objects").mod))
+      choose: {
+        title: "Which objects?",
+        options: (b, actor) => animateMixes(actor).map(m => ({ id: m.id, label: m.label })),
+
+        ai: (b, actor) => animateMixes(actor).reduce((best, m) => animateDamage(actor, 5, m) > animateDamage(actor, 5, best) ? m : best).id
+      },
+      make: (actor, slot, choice) => {
+        const mix = animateMixes(actor).find(m => m.id === choice) || animateMixes(actor)[0];
+        return mix.sizes.map(size => animatedObject(actor, slot, size));
+      },
+      perRound: (actor, slot) => Math.max(...animateMixes(actor).map(m => animateDamage(actor, slot, m)))
     }),
     {
       ...base({ name: "Arcane Hand", level: 5, concentration: true, text: "Concentration. A Large hand of force appears within 120 ft. When you cast it, and as a Bonus Action on later turns, move it up to 60 ft and: punch (melee spell attack, 5d8 Force, +2d8 per slot level above 5th), shove (Strength save or pushed 5 ft + 5 × your spellcasting modifier), or grab a creature (Dexterity save or Grappled; while held, crush it for 4d6 + your modifier Bludgeoning, +2d6 per level above 5th). (The hand's own AC and hit points, and the Interposing Hand, aren't simulated.)" }),

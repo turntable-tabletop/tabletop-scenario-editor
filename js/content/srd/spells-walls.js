@@ -295,10 +295,10 @@
       text: "Concentration. A wall of tangled brush up to 60 ft long, 10 ft high and 5 ft thick, or a circle 20 ft across, appears within 120 ft; it blocks sight. Creatures in its area make a Dexterity save, taking 7d8 Piercing damage (half on a success). Moving through it costs 4 feet for every foot, and a creature that enters it for the first time on a turn or ends its turn there makes a Dexterity save, taking 7d8 Slashing damage (half on a success). +1d8 per slot level above 6 (both damages)."
     }),
     areaWall({
-      name: "Blade Barrier", level: 6, auto: 20, range: 90, ability: "dex", dice: 6, die: 10, type: "force", slows: true, zoneSave: true, onCast: false,
+      name: "Blade Barrier", level: 6, auto: 20, range: 90, ability: "dex", dice: 6, die: 10, type: "force", slows: true, zoneSave: true,
       shapes: [STRAIGHT(20), RING(60)],
       summary: "a wall of whirling blades, 6d10 Force",
-      text: "Concentration. A straight wall of whirling blades up to 100 ft long, 20 ft high and 5 ft thick, or a ring up to 60 ft across, appears within 90 ft. It is Difficult Terrain, and a creature that enters it for the first time on a turn or ends its turn there makes a Dexterity save, taking 6d10 Force damage (half on a success). (The Three-Quarters Cover it gives isn't simulated.)"
+      text: "Concentration. A straight wall of whirling blades up to 100 ft long, 20 ft high and 5 ft thick, or a ring up to 60 ft across, appears within 90 ft. It is Difficult Terrain. Each creature in its space when it appears makes a Dexterity save, taking 6d10 Force damage (half on a success), and so does a creature that enters it or ends its turn there, at most once per turn. (The Three-Quarters Cover it gives isn't simulated.)"
     }),
     areaWall({
       name: "Wind Wall", level: 3, auto: 10, range: 120, ability: "str", dice: 4, die: 8, type: "bludgeoning", zoneDamage: false, enter: false, blocksMissiles: true,
@@ -371,22 +371,36 @@
       }
     },
     {
-      ...base({ name: "Forcecage", level: 7, text: "An invisible cage of force, a 10-foot cube, appears within 100 ft for 1 hour (no Concentration). A creature completely inside is trapped: it can't leave, and nothing can get in. Attacks and spells pass between the bars. (Leaving by teleportation or planar travel, and the solid-box version, aren't simulated; creatures only partly inside are left where they are.)" }),
-      ...areaMethods({ shape: "square", size: 10, range: 100 }),
-      tags: ["spell", "control"],
-      summary: () => "trap creatures in a 10-ft cage",
-      cageCells: point => G().footprint(point.x, point.y, 2),
-      trapped(battle, cells) { return battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && G().footprint(c.x, c.y, c.size).every(k => cells.some(q => q.x === k.x && q.y === k.y))); },
+      ...base({ name: "Forcecage", level: 7, concentration: true, text: "Concentration, up to 1 hour. An invisible cage of force, a cube up to 20 ft on a side, appears within 100 ft. A creature completely inside is trapped: it can't leave by walking, and nothing can get in; attacks and spells pass between the bars. A creature only partly inside is pushed out. A trapped creature that tries to teleport out first makes a Charisma save: on a failure the magic is wasted and it stays put. It can't be dispelled. (The solid 10-ft box version isn't simulated.)" }),
+      ...areaMethods({ shape: "square", size: 20, range: 100 }),
+      tags: ["spell", "concentration", "control"],
+      summary: () => "trap creatures in a 20-ft cage",
+      cageCells: point => G().footprint(point.x, point.y, 4),
+      trapped(battle, cells) { return battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && G().footprint(c.x, c.y, c.size).every(k => has(cells, k))); },
       areaCells(battle, actor, point) { return this.cageCells(point); },
       async run(battle, actor, sel) {
-        const cells = this.cageCells(sel.point);
-        battle.addZone({ owner: actor, name: "Forcecage", cells, affectsAll: true, enter: false, endTurn: false, blocksEntry: () => true, blocksExit: () => true });
+        battle.endConcentration(actor, "switching to Forcecage");
+        const cells = this.cageCells(sel.point), dc = this.casting(actor).dc;
+
+        for (const c of battle.combatants) {
+          if (c.dead || R().isRemoved(c)) continue;
+          const foot = G().footprint(c.x, c.y, c.size), inside = foot.filter(k => has(cells, k)).length;
+          if (!inside || inside === foot.length) continue;
+          const clear = (x, y) => battle.canStandAt(c, x, y) && !G().footprint(x, y, c.size).some(k => has(cells, k));
+          let spot = null;
+          for (let r = 1; !spot && r < Math.max(battle.grid.width, battle.grid.height); r++) spot = G().ring(c.x, c.y, r).find(p => clear(p.x, p.y)) || null;
+          if (spot) { c.x = spot.x; c.y = spot.y; battle.log(`${c.name} is pushed out of the Forcecage.`, { actor: c }); }
+        }
+        const zone = battle.addZone({ owner: actor, name: "Forcecage", cells, concentration: true, affectsAll: true, enter: false, endTurn: false, blocksEntry: () => true, blocksExit: () => true, teleportOutSave: { ability: "cha", dc } });
         const caught = this.trapped(battle, cells);
         battle.log(`${actor.name} casts Forcecage${caught.length ? `, trapping ${caught.map(c => c.name).join(" and ")}` : ""}.`, { actor });
+        battle.startConcentration(actor, "Forcecage", []);
+        battle.changed();
+        return zone;
       },
 
       estimate(battle, actor, sel) {
-        if (!sel.point) return 0;
+        if (!sel.point || actor.concentration) return 0;
         return this.trapped(battle, this.cageCells(sel.point)).reduce((s, t) => {
           const reach = !t.actions.some(a => a.weapon?.range || a.tags?.includes("ranged") || a.tags?.includes("spell"));
           return s + (battle.hostile(actor, t) ? (reach ? 18 : 4) : -12);

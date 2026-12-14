@@ -34,7 +34,7 @@
       estimate: () => 0
     },
     {
-      ...base({ name: "Arcane Lock", level: 2, text: "Touch a closed door: it's locked for the duration. You and your side can open it normally. For anyone else, the DC to break it (force it open) or pick its lock is 10 higher. Knock suppresses it. Lasts until dispelled. (The 25 GP gold dust is consumed.)" }),
+      ...base({ name: "Arcane Lock", level: 2, text: "Touch a closed door: it's locked for the duration. You and your side can open it normally. For anyone else it can't be unlocked by nonmagical means: no picking it (forcing the door open still works, at its normal DC). Knock suppresses it. Lasts until dispelled. (The 25 GP gold dust is consumed.)" }),
       tags: ["spell", "utility-door"],
       target: { type: "point", range: 5 },
       pointLabel: () => "Arcane Lock this door",
