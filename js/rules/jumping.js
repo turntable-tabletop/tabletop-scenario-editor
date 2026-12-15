@@ -41,6 +41,10 @@
       const d = this.distance(battle, c);
       if (feet > d.feet) return `Too far: you can jump ${d.feet} ft${d.running ? "" : " standing (move 10 ft first for a running jump)"}`;
       if (this.cost(battle, c, feet) > battle.walkLeft(c)) return "Not enough movement left";
+      return this.lineCheck(battle, c, p, feet);
+    },
+
+    lineCheck(battle, c, p, feet) {
       for (const s of this.path(c, p)) {
         for (const cell of G().footprint(s.x, s.y, c.size)) {
           if (!battle.grid.inBounds(cell.x, cell.y) || battle.grid.isWall(cell.x, cell.y)) return "A wall is in the way";
@@ -54,12 +58,15 @@
       return true;
     },
 
-    async jump(battle, c, p) {
+    async jump(battle, c, p, leap = null) {
       const feet = G().distanceFt({ x: c.x, y: c.y, size: c.size }, { x: p.x, y: p.y, size: c.size });
-      const cost = this.cost(battle, c, feet);
-      if (cost < feet) c.turn.used.jumpBoost = true;
-      const d = this.distance(battle, c);
-      battle.log(`${c.name} makes a ${d.running ? "running" : "standing"} long jump (${feet} ft${cost < feet ? `, for ${cost} ft of movement` : ""}).`, { actor: c });
+      const cost = leap ? Math.min(feet, leap.cost) : this.cost(battle, c, feet);
+      if (leap) battle.log(`${c.name} leaps ${feet} ft (${leap.label || "Leap"}, for ${cost} ft of movement).`, { actor: c });
+      else {
+        if (cost < feet) c.turn.used.jumpBoost = true;
+        const d = this.distance(battle, c);
+        battle.log(`${c.name} makes a ${d.running ? "running" : "standing"} long jump (${feet} ft${cost < feet ? `, for ${cost} ft of movement` : ""}).`, { actor: c });
+      }
 
       const steps = this.path(c, p);
       let path = [];
@@ -84,6 +91,49 @@
       }
       battle.changed();
     }
+  };
+
+  Jumping.leapAction = function ({ feet, cost, label = "Leap" }) {
+    const ready = (b, c) => Arena.Geometry.aloft(c) ? "It's in the air" : R().hasEffect(c, "prone") ? "Stand up first"
+      : !(R().walkSpeed(c) > 0) ? "Its Speed is 0" : b.walkLeft(c) < cost ? `Needs ${cost} ft of movement` : true;
+    const valid = (b, c, p) => {
+      const r = ready(b, c);
+      if (r !== true) return r;
+      if (p.x === c.x && p.y === c.y) return "Pick another square";
+      if (G().distanceFt({ x: c.x, y: c.y, size: c.size }, { x: p.x, y: p.y, size: c.size }) > feet) return `Too far: it leaps up to ${feet} ft`;
+      return Jumping.lineCheck(b, c, p, feet);
+    };
+    const reach = c => Math.max(5, ...c.actions.filter(a => a.weapon && a.tags?.includes("melee")).map(a => a.weapon.reach || 5));
+    return {
+      id: "leap", name: label, cost: "bonus", tags: ["feature", "movement"], target: { type: "point", range: feet },
+      text: `Jumps up to ${feet} feet in a straight line for ${cost} feet of movement (over difficult terrain, water and pits, not over enemies; leaving an enemy's reach still provokes).`,
+      usable: ready,
+      validPoint: (b, c, p) => valid(b, c, p),
+      async run(b, c, sel) { await Jumping.jump(b, c, sel.point, { cost, label }); },
+
+      candidatePoints(b, c) {
+        const out = [], r = reach(c), walk = b.walkLeft(c) - cost;
+        for (const e of b.enemiesOf(c)) {
+          if (!R().isActive(e) || b.distance(c, e) <= r + walk || b.distance(c, e) > feet + r) continue;
+          for (let y = e.y - c.size; y <= e.y + e.size; y++) for (let x = e.x - c.size; x <= e.x + e.size; x++) {
+            if (!battleIn(b, x, y) || b.distance({ x, y, z: 0, size: c.size }, e) > r) continue;
+            if (!out.some(q => q.x === x && q.y === y)) out.push({ x, y, z: 0 });
+          }
+        }
+        return out;
+      },
+      estimate(b, c, sel) {
+        const p = sel.point;
+        if (!p || b.enemiesOf(c).some(e => R().isActive(e) && b.distance(c, e) <= reach(c))) return 0;
+        return b.enemiesOf(c).some(e => R().isActive(e) && b.distance({ x: p.x, y: p.y, z: 0, size: c.size }, e) <= reach(c)) ? 6 : 0;
+      }
+    };
+  };
+  const battleIn = (b, x, y) => b.grid.inBounds(x, y);
+
+  Jumping.parseLeap = text => {
+    const m = String(text || "").match(/(?:jumps? up to (\d+) feet|A (\d+)-foot jump)[^.]*?(\d+) feet of movement/i);
+    return m ? { feet: Number(m[1] || m[2]), cost: Number(m[3]) } : null;
   };
   Arena.Jumping = Jumping;
 

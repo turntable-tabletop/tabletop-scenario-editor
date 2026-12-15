@@ -223,6 +223,8 @@
     const list = [...c.resist, ...zoneLists(c, "resist")];
     for (const { def, effect } of effectDefs(c)) if (def.resist) list.push(...val(def.resist, c, effect));
     for (const { owner, ally } of auraSources(c, "allyResist")) list.push(...owner.allyResist(c, ally));
+
+    for (const f of c.features || []) if (f.resistWhen) list.push(...(f.resistWhen(c) || []));
     return list;
   }
   function immunities(c) {

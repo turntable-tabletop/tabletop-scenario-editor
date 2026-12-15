@@ -652,9 +652,11 @@
 
         if (!c.stable) await this.deathSave(c);
         await this.wait(500);
-      } else if (R().isIncapacitated(c) && (R().speed(c) <= 0 || c.controller === "ai")) {
+      } else if (R().isIncapacitated(c) && (R().speed(c) <= 0 || c.controller === "ai" || R().effectDefs(c).some(x => x.def.wander))) {
 
+        const wander = R().effectDefs(c).find(x => x.def.wander);
         if (R().speed(c) <= 0) this.log(`${c.name} is incapacitated and can't move: it loses its turn.`, { actor: c });
+        else if (wander) await wander.def.wander(this, c, wander.effect);
         else { this.log(`${c.name} is incapacitated: it can move but not act.`, { actor: c }); await Arena.AI.incapacitatedTurn(this, c); }
         await this.wait(500);
       } else if (!R().isIncapacitated(c) && await this.overriddenTurn(c)) {
@@ -1206,7 +1208,7 @@
     }
 
     async reactionMove(c, feet, o = {}) {
-      if (!R().isActive(c) || feet < 5 || R().speed(c) === 0) return false;
+      if (!R().isActive(c) || feet < 5 || (R().speed(c) === 0 && !(R().flySpeed(c) > 0))) return false;
       const map = this.movementMapFor(c, feet);
 
       const straightPath = (x, y) => {
@@ -2260,6 +2262,8 @@
         else if (by && this.hostile(by, c)) { await this.offerNearby("saveSucceeded", info, [c]); success = info.total >= dc; }
 
         if (success && by && by !== c && this.hostile(by, c) && R().isActive(c)) await this.offerReactions("ownSaveSucceeded", c, info);
+
+        else if (!success && by && by !== c && R().isActive(c)) await this.offerReactions("ownSaveFailed", c, info);
       }
       const abil = R().ABILITY_NAMES[ability];
       const reasons = [...ctx.advantages.map(r => "adv: " + r), ...ctx.disadvantages.map(r => "dis: " + r)];

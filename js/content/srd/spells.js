@@ -337,14 +337,16 @@
           if (roll2) parts[o.type2] = (parts[o.type2] || 0) + battle.saveDamage(t, roll2.total, save.success, o.half, o.ability);
           if (Object.values(parts).some(v => v > 0)) await battle.damage(t, parts, { attacker: actor, source: this, detail: roll.text + (rs?.target === t ? ` + ${rs.amount} ${rs.label}` : "") + (roll2 ? " + " + roll2.text : "") + (amount < roll.total ? " → reduced by save" : "") });
         }
-        if (save.success) { if (o.onSave && !t.dead) await o.onSave.call(this, battle, actor, t, sel); continue; }
+
+        if (save.success) { const onSave = this.onSave || o.onSave; if (onSave && !t.dead) await onSave.call(this, battle, actor, t, sel); continue; }
         if (o.condition && !t.dead) {
           const c = o.condition;
           const ends = c.ends === "endOfNextTurn" ? battle.untilEndOfNextTurn(actor) : c.ends === "startOfNextTurn" ? { id: actor.id, at: "start" } : c.ends === "targetEndOfNextTurn" ? { id: t.id, at: "end", skip: battle.current() === t ? 1 : 0 } : null;
           const e = battle.addEffect(t, c.key, { source: actor, ends, data: { ...(c.data || {}), ...(c.saveEnds ? { saveEnds: { ability: c.saveAbility || o.ability, dc } } : {}) } });
           if (e) { links.push({ target: t, effect: e }); battle.log(`${t.name} is ${Arena.Effects.def(c.key).name}.`, { actor }); }
         }
-        if (o.onFail && !t.dead) await o.onFail.call(this, battle, actor, t, sel);
+        const onFail = this.onFail || o.onFail;
+        if (onFail && !t.dead) await onFail.call(this, battle, actor, t, sel);
       }
 
       if (o.area && roll && !o.damageFor) {

@@ -187,11 +187,21 @@
       disengage: { text: "Its movement doesn't provoke Opportunity Attacks this turn.", run: (b, a) => { a.turn.disengaged = true; b.log(`${a.name} disengages.`, { actor: a }); }, tags: ["disengage"] },
       dodge: { text: "Attacks against it have Disadvantage until its next turn.", run: (b, a) => { b.addEffect(a, "dodging", { source: a, ends: { id: a.id, at: "start" } }); b.log(`${a.name} dodges.`, { actor: a }); } }
     };
-    return e.options.filter(o => runs[o]).map(o => ({
+
+    const hides = e.options.includes("hide") ? [(() => {
+      const a = Arena.Hiding.hideAction({ id: `${slug(e.name)}-hide`, name: `${e.name}: Hide`, cost: section === "bonus" ? "bonus" : "action", tags: ["feature"], label: e.name });
+      if (/dim light or darkness/i.test(e.text || "")) {
+        const usable = a.usable;
+        a.usable = (b, c) => Arena.Vision.lightAt(b, c).level >= 2 ? "Only in Dim Light or Darkness" : usable(b, c);
+        a.text = "In Dim Light or Darkness only. " + a.text;
+      }
+      return a;
+    })()] : [];
+    return [...hides, ...e.options.filter(o => runs[o]).map(o => ({
       id: o === "dash" && section === "bonus" ? "cunning-dash" : `${slug(e.name)}-${o}`,
       name: `${e.name}: ${cap(o)}`, cost: section === "bonus" ? "bonus" : "action", tags: ["feature", ...(runs[o].tags || [])], target: { type: "none" },
       text: runs[o].text, async run(b, a) { await runs[o].run(b, a); }
-    }));
+    }))];
   }
 
   function teleportAction(e, section) {
@@ -268,6 +278,8 @@
         const sv = tr.kind === "save" ? tr : { ...tr, ...deathBurstSave(tr.text) };
         t.features.push("death-burst");
         t.deathBurst = saveAction(t, { ...sv, target: sv.target?.kind === "one" ? { kind: "emanation", radius: 5 } : sv.target }, "traits", 0);
+      } else if (base === "Leap" && Arena.Jumping.parseLeap(tr.text)) {
+        t.actions.push(Arena.Jumping.leapAction(Arena.Jumping.parseLeap(tr.text)));
       } else if (!HARMLESS.test(base) && !Arena.HarmlessTraits?.includes(base)) notSim.add(base);
     }
 
@@ -294,6 +306,7 @@
           t.actions.push(...spellEntries(t, { ...e, perDay: e.perDay || 99 }, defaults, notSim, section)); return;
         }
         if (e.kind === "standard") { t.actions.push(...standardActions(e, section)); return; }
+        if (e.kind === "other" && e.name === "Leap" && section !== "reactions" && Arena.Jumping.parseLeap(e.text)) { t.actions.push(Arena.Jumping.leapAction(Arena.Jumping.parseLeap(e.text))); return; }
         if (e.kind === "teleport" && section !== "reactions") { t.actions.push(teleportAction(e, section)); return; }
         if (e.kind === "parry") { t.actions.push(parryReaction(e)); return; }
         if (e.kind === "useAttack" && section === "bonus") {
