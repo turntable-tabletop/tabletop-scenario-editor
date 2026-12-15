@@ -10,6 +10,18 @@
   const { base } = Arena.Spells.builders;
   const touch = (actor, t, from = actor) => G().distanceFt({ x: from.x, y: from.y, z: from.z ?? actor.z, size: actor.size, spaceSize: actor.spaceSize }, t) <= 5;
 
+  Arena.Effects.add({
+
+    backFromDeath: {
+      name: "Back from the dead", tone: "bad",
+      text: "−4 to D20 Tests (attack rolls, ability checks, saving throws). Each Long Rest lowers the penalty by 1.",
+      attackerMods(ctx) { ctx.flatBonus.push({ value: -4, label: "Back from the dead" }); },
+      saveMods(ctx) { ctx.flatBonus.push({ value: -4, label: "Back from the dead" }); },
+      checkMods(ctx) { ctx.flatBonus.push({ value: -4, label: "Back from the dead" }); }
+    }
+  });
+  const ordeal = (battle, t, actor) => { if (!t.dead) battle.addEffect(t, "backFromDeath", { source: actor }); };
+
   const list = [
     {
       ...base({ name: "Gentle Repose", level: 2, text: "Touch a body: for the duration it's protected from decay and can't become Undead. Time under the spell doesn't count against revival limits, so Revivify keeps working on it for the rest of the fight. (The 2 CP it consumes aren't tracked.)" }),
@@ -37,7 +49,7 @@
       }
     },
     {
-      ...base({ name: "Raise Dead", level: 5, text: "Takes 1 hour, so in a fight only a Cleric's Divine Intervention can cast it (as part of a Magic action). Touch the body of a creature on your side that wasn't Undead: it returns to life with 1 hit point. (The 500 GP diamond isn't tracked.)" }),
+      ...base({ name: "Raise Dead", level: 5, text: "Takes 1 hour, so in a fight only a Cleric's Divine Intervention can cast it (as part of a Magic action). Touch the body of a creature on your side that wasn't Undead: it returns to life with 1 hit point and a −4 penalty to D20 Tests for the rest of the fight. (The 500 GP diamond isn't tracked.)" }),
       tags: ["spell", "heal"],
       noArena: true,
       wishable: true,
@@ -53,11 +65,12 @@
       async run(battle, actor, sel) {
         battle.log(`${actor.name} casts Raise Dead on ${sel.targets[0].name}.`, { actor });
         battle.revive(sel.targets[0], "Raise Dead");
+        ordeal(battle, sel.targets[0], actor);
       },
       estimate: (battle, actor, sel) => sel.targets?.[0] ? B().worth(sel.targets[0]) : 0
     },
     {
-      ...base({ name: "Resurrection", level: 7, text: "Takes 1 hour, so in a fight only Wish can cast it (duplicating it as an action). Touch the body of a creature on your side that wasn't Undead: it returns to life with all its hit points. (The 1,000 GP diamond isn't tracked.)" }),
+      ...base({ name: "Resurrection", level: 7, text: "Takes 1 hour, so in a fight only Wish can cast it (duplicating it as an action). Touch the body of a creature on your side that wasn't Undead: it returns to life with all its hit points and a −4 penalty to D20 Tests for the rest of the fight. (The 1,000 GP diamond isn't tracked.)" }),
       tags: ["spell", "heal"],
       noArena: true,
       wishable: true,
@@ -74,6 +87,7 @@
         const t = sel.targets[0];
         battle.log(`${actor.name} casts Resurrection on ${t.name}.`, { actor });
         battle.revive(t, "Resurrection", { hp: t.maxHp });
+        ordeal(battle, t, actor);
       },
       estimate: (battle, actor, sel) => sel.targets?.[0] ? B().worth(sel.targets[0]) * 1.5 : 0
     }

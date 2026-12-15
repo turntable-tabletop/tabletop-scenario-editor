@@ -12,11 +12,22 @@
   Arena.Effects.add({
     phantasm: {
       name: "Phantasmal Force", tone: "bad",
-      text: "Believes in a phantasm only it can perceive, and takes 2d8 Psychic damage from it at the start of each of its turns. A Study action (Intelligence (Investigation) check) sees through it.",
-      async onTurnStart(battle, c, e) {
+      text: "Believes in a phantasm only it can perceive, and takes 2d8 Psychic damage from it on each of the caster's turns. A Study action (Intelligence (Investigation) check) sees through it and ends the spell.",
+
+      onRemove(battle, c, e) {
         const caster = battle.byId(e.sourceId);
+        if (caster?.concentration?.name === "Phantasmal Force" && caster.concentration.links.some(l => l.effect === e)) battle.endConcentration(caster, `${c.name} saw through the phantasm`);
+      }
+    },
+
+    phantasmMaker: {
+      name: "Phantasmal Force (caster)", tone: "good",
+      text: "Your phantasm deals 2d8 Psychic damage to its victim at the start of each of your turns.",
+      async onTurnStart(battle, c, e) {
+        const t = battle.byId(e.data.targetId);
+        if (!t || t.dead || !t.effects.some(x => x.key === "phantasm" && x.sourceId === c.id)) return;
         const r = Arena.Dice.roll(e.data.damage || "2d8");
-        await battle.dealDamage(c, r.total, "psychic", { attacker: caster, detail: `Phantasmal Force: ${r.text}` });
+        await battle.dealDamage(t, r.total, "psychic", { attacker: c, detail: `Phantasmal Force: ${r.text}` });
       }
     }
   });
@@ -159,6 +170,8 @@
         const conc = typeof o.concentration === "function" ? o.concentration(sel.slotLevel || o.level) : o.concentration;
         if (conc) battle.startConcentration(actor, o.name, []);
         const cells = this.areaCells(battle, actor, sel.point);
+
+        if (o.replaces) battle.zones = battle.zones.filter(z => !(z.ownerId === actor.id && z.name === o.object && z.illusion));
         illusion(battle, actor, this, cells, { name: o.object, concentration: conc });
         battle.log(`${actor.name} casts ${o.name}: ${o.appears}.`, { actor });
       },
@@ -205,8 +218,8 @@
       text: "Concentration, up to 1 day. An illusory copy of you appears at a point you choose (anywhere on the battlefield). As a Magic action you can move it up to 60 ft. It's intangible: if it's struck by an attack or any damage, it vanishes and the spell ends. A creature that strikes it, or takes the Study action and passes an Intelligence (Investigation) check against your spell save DC, sees through it (its whole side does). (Seeing and hearing through it, and casting spells as if from its space, aren't simulated.)"
     }),
     imageSpell({
-      name: "Minor Illusion", level: 0, size: 5, range: 30, object: "illusory crate", appears: "an illusory crate appears", summary: "A 5-ft illusory object to hide in",
-      text: "For 1 minute, the image of an object no larger than a 5-foot cube appears within 30 ft. It blocks sight, so a creature can hide inside or behind it. Anyone who touches it, or takes the Study action and succeeds on an Intelligence (Investigation) check against your spell save DC, sees through it. (The sound option has no arena effect.)"
+      name: "Minor Illusion", level: 0, size: 5, range: 30, object: "illusory crate", replaces: true, appears: "an illusory crate appears", summary: "A 5-ft illusory object to hide in",
+      text: "For 1 minute, the image of an object no larger than a 5-foot cube appears within 30 ft. It blocks sight, so a creature can hide inside or behind it. Anyone who touches it, or takes the Study action and succeeds on an Intelligence (Investigation) check against your spell save DC, sees through it. Casting it again ends the earlier illusion. (The sound option has no arena effect.)"
     }),
     imageSpell({
       name: "Silent Image", level: 1, size: 15, range: 60, concentration: true, object: "silent image", appears: "an illusory object appears", summary: "A 15-ft illusory object (Concentration)",
@@ -217,7 +230,7 @@
       text: "Concentration (none when cast with a level 4+ slot: it lasts until dispelled). The image of an object or phenomenon no larger than a 20-foot cube appears within 120 ft, with sound, smell and temperature. It blocks sight. Anyone who touches it, or takes the Study action and succeeds on an Intelligence (Investigation) check against your spell save DC, sees through it. (Moving the image isn't offered.)"
     }),
     {
-      ...base({ name: "Phantasmal Force", level: 2, concentration: true, text: "Concentration. A creature within 60 ft makes an Intelligence save. On a failure, for up to 1 minute it believes in a phantasm only it can perceive, which deals 2d8 Psychic damage to it at the start of each of its turns. It can take the Study action to see through it (Intelligence (Investigation) check against your spell save DC). (The phantasm's other uses, such as a fake bridge, aren't simulated.)" }),
+      ...base({ name: "Phantasmal Force", level: 2, concentration: true, text: "Concentration. A creature within 60 ft makes an Intelligence save. On a failure, for up to 1 minute it believes in a phantasm only it can perceive, which deals 2d8 Psychic damage to it at the start of each of your turns. It can take the Study action to see through it (Intelligence (Investigation) check against your spell save DC), which ends the spell. (The phantasm's other uses, such as a fake bridge, aren't simulated.)" }),
       tags: ["spell", "concentration"],
       target: { type: "creature", who: "enemy", range: 60 },
       validTarget: (b, a, t, from) => inRange(b, a, t, 60, from),
@@ -229,7 +242,11 @@
         const s = await battle.savingThrow(t, "int", dc, { label: "Phantasmal Force", by: actor });
         if (s.success) { battle.endConcentration(actor, "the target saw through it"); return; }
         const e = battle.addEffect(t, "phantasm", { source: actor, data: { dc, damage: "2d8", escape: [{ ability: "int", skill: "investigation", dc, label: "Study the phantasm" }] } });
-        if (actor.concentration && e && !e.blocked) actor.concentration.links.push({ target: t, effect: e });
+        if (actor.concentration && e && !e.blocked) {
+          actor.concentration.links.push({ target: t, effect: e });
+          const m = battle.addEffect(actor, "phantasmMaker", { source: actor, data: { targetId: t.id, damage: "2d8" } });
+          if (m) actor.concentration.links.push({ target: actor, effect: m });
+        }
       },
       estimate(battle, actor, sel) {
         const t = sel.targets[0];

@@ -43,8 +43,8 @@
       }
     },
     simulacrumBody: {
-      name: "Simulacrum", tone: "good", diesAtZero: true,
-      text: "A simulacrum of snow and ice: it obeys its creator and melts away at 0 hit points."
+      name: "Simulacrum", tone: "good", diesAtZero: true, noHealing: true,
+      text: "A simulacrum of snow and ice: it obeys its creator, can't regain hit points (only a repair over a Long Rest restores them) and melts away at 0 hit points."
     }
   });
 
@@ -85,22 +85,22 @@
     },
     prefightOnly({
       name: "Simulacrum", level: 7,
-      text: "Takes twelve hours to cast, so it's cast before the fight, of yourself: a copy with your statistics as the fight starts (spell slots included), except it's a Construct, has half your hit point maximum and can't cast Simulacrum. It acts right after you, obeys you, and melts away at 0 hit points.",
+      text: "Takes twelve hours to cast, so it's cast before the fight, of yourself: a copy with your statistics as the fight starts (spell slots included), except it's a Construct, has half your hit point maximum and can't cast Simulacrum. It acts right after you, obeys you, can't be healed, and melts away at 0 hit points.",
       extra: {
         prefight(battle, c) {
           if (!/humanoid|beast/.test(typeOf(c))) { battle.log(`${c.name} isn't a Beast or Humanoid: Simulacrum can't copy it.`, { actor: c }); return; }
           const isSim = a => a === "simulacrum" || a?.spell === "simulacrum" || a?.id === "simulacrum";
           const maxHp = Math.max(1, Math.floor(c.maxHp / 2));
           const t = {
-            ...c.template, hp: maxHp, type: "Construct", alwaysCommanded: true, summonKind: "simulacrum",
+            ...c.template, hp: maxHp, type: "Construct", alwaysCommanded: true, summonKind: "simulacrum", vanishes: true,
             actions: (c.template.actions || []).filter(a => !isSim(a)),
             features: (c.template.features || []).filter(f => f !== "prefight-casting"),
             prefight: []
           };
           const copy = S().summon(battle, c, t, c, { label: "simulacrum", link: false });
           if (!copy) return;
-          const tag = copy.effects.find(e => e.key === "summoned");
-          if (tag) battle.removeEffect(copy, tag);
+
+          copy.effects = copy.effects.filter(e => e.key !== "summoned");
           battle.addEffect(copy, "simulacrumBody", { source: c });
           copy.name = `${c.name}'s simulacrum`;
 
