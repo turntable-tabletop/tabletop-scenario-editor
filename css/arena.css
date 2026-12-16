@@ -347,6 +347,8 @@ a { color: var(--link); }
 .token.aloft .tok-face { transform: translateY(-5px); filter: drop-shadow(0 8px 5px rgba(0,0,0,.35)); }
 .token.swarm { z-index: 3; }
 .token.swarm .tok-face { opacity: .6; }
+.token.inside { z-index: 3; }
+.token.inside .tok-face { opacity: .45; filter: grayscale(.5); }
 .token.riding:not(.selected):not(.active) .tok-face { box-shadow: 0 0 0 2px var(--team), 0 0 0 4px var(--raised), 0 3px 8px rgba(0,0,0,.45); }
 .token.riding:not(.selected):not(.active) .tok-face.framed { box-shadow: 0 0 0 2px var(--raised), 0 3px 8px rgba(0,0,0,.45); }
 .tok-alt { position: absolute; bottom: -4px; right: -4px; background: var(--chrome); color: var(--on-chrome); font: 700 11px var(--f-head); border-radius: 999px; padding: 0 5px; }

@@ -90,7 +90,7 @@
     if (viewer === target) return yes("self");
     const v = { x: viewer.x, y: viewer.y, z: viewer.z || 0, size: viewer.size || 1, ...(viewerAt || {}) };
     const t = { x: target.x, y: target.y, z: target.z || 0, size: target.size || 1, ...(targetAt || {}) };
-    if (target.effects && R().isRemoved(target)) return no("not here");
+    if (target.effects && R().isRemoved(target) && target._insideOf !== viewer.id) return no("not here");
 
     for (const z of battle.zones) {
       if (!z.screen) continue;

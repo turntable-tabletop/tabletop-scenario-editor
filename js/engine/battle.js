@@ -1149,6 +1149,7 @@
 
           const before = { x: c.x, y: c.y, z: c.z, size: c.size };
           c.x = step.x; c.y = step.y; c.z = step.z ?? c.z;
+          Arena.Swallow?.sync(this, c);
           c.turn.moved += cost;
 
           if (!c._jumping) c.turn.runUp = Arena.Geometry.aloft(c) ? 0 : (c.turn.runUp || 0) + cost;
@@ -1184,7 +1185,7 @@
       if (c.features.some(f => f.noOpportunityAttacks) || c._noOpportunityMove) return [];
       return this.enemiesOf(c).filter(e =>
         !(c.turn?.disengaged && (this.actingNow ? this.actingNow(c) : this.current() === c)) &&
-        R().isActive(e) && R().canReact(e) && !R().effectDefs(e).some(x => x.def.noOpportunityAttacks) &&
+        R().isActive(e) && R().canReact(e) && !R().effectDefs(e).some(x => x.def.noOpportunityAttacks) && !e._insideOf && !c._insideOf &&
         this.distance(e, c) <= this.reachOf(e) && this.distance(e, next) > this.reachOf(e) &&
         Arena.Vision.canSee(this, e, c));
     }
@@ -1311,6 +1312,7 @@
       const before = { x: c.x, y: c.y, z: c.z, size: c.size };
       c._teleportedFrom = before;
       c.x = x; c.y = y; c.z = z;
+      Arena.Swallow?.sync(this, c);
       this.log(`${c.name} teleports.`, { actor: c, detail: `(${before.x},${before.y}) → (${x},${y})` });
       this.changed();
       c._teleporting = true;
@@ -1328,6 +1330,8 @@
     }
 
     sharesSpace(a, b) {
+
+      if (a._insideOf || b._insideOf) return true;
 
       if ((a.mountedOn && a.mountedOn === b.id) || (b.mountedOn && b.mountedOn === a.id)) return true;
       return !!(a.features?.some(f => f.sharesSpace) || b.features?.some(f => f.sharesSpace));

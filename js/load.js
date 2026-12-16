@@ -42,7 +42,8 @@
         "content/srd/items-spells.js",
         "content/srd/items-finish.js",
         "content/srd/monsters-srd.js",
-        "content/srd/monsters.js"
+        "content/srd/monsters.js",
+        "content/srd/monsters-swallow.js"
       ],
       classes: [
         "content/srd/classes/fighter.js",
@@ -66,7 +67,7 @@
   const files = [
 
     "core/dice.js", "core/grid.js", "core/teams.js",
-    "rules/effects.js", "rules/combatant.js", "rules/vision.js", "rules/actions.js", "rules/hiding.js", "rules/objects.js", "rules/bodies.js", "rules/siege.js", "rules/lights.js", "rules/features.js", "rules/jumping.js", "rules/ready.js", "rules/content.js",
+    "rules/effects.js", "rules/combatant.js", "rules/vision.js", "rules/actions.js", "rules/hiding.js", "rules/objects.js", "rules/bodies.js", "rules/siege.js", "rules/lights.js", "rules/features.js", "rules/jumping.js", "rules/trails.js", "rules/swallow.js", "rules/ready.js", "rules/content.js",
     ...SOURCES.flatMap(s => CONTENT[s].data),
     "data/maps.js",
 

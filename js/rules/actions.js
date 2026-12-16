@@ -386,8 +386,11 @@
     if (target.dead && !Arena.Bodies.isBody(target)) return target.dust ? "Turned to dust" : "No body left";
 
     const pa = R().pocketOf(actor), pt = target.effects ? R().pocketOf(target) : null;
-    if (target !== actor && pa !== pt) return pa ? "Can't reach out of the extradimensional space" : "Not on this plane right now";
-    if (R().isRemoved(target) && target !== actor && !pa) return "Not on this plane right now";
+
+    const insideTarget = (actor._insideOf && target.id === actor._insideOf) ||
+      (target._insideOf === actor.id && target.effects?.some(e => (e.key === "swallowed" || e.key === "engulfed") && e.data?.eaterReaches));
+    if (target !== actor && pa !== pt && !insideTarget) return pa ? (actor._insideOf ? "Can't reach out from inside" : "Can't reach out of the extradimensional space") : "Not on this plane right now";
+    if (R().isRemoved(target) && target !== actor && !pa && !insideTarget) return "Not on this plane right now";
 
     if (target !== actor && target.effects) {
       const ward = battle.zones.find(z => z.barrier && battle.inZone(z, actor, from) !== battle.inZone(z, target) &&

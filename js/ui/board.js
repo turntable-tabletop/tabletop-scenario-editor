@@ -899,6 +899,7 @@
       if (c.controller === "player") classes.push("mine");
       if (Arena.Geometry.aloft(c)) classes.push("aloft");
       if (c.features?.some(f => f.sharesSpace)) classes.push("swarm");
+      if (c._insideOf) classes.push("inside");
       const riding = app.phase === "setup" ? !!c.mountId : !!c.mountedOn;
       if (riding) classes.push("riding");
       if (m && actor && !app.isAreaMode() && m.action.target.type !== "point") {
