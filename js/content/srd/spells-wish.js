@@ -19,9 +19,9 @@
       .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name));
   }
 
-  function tenAllies(battle, c, order) {
+  function tenAllies(battle, c, order, n = 10) {
     const others = battle.alliesOf(c, false).filter(a => !a.dead && !R().isRemoved(a) && sees(battle, c, a)).sort(order);
-    return [c, ...others].slice(0, 10);
+    return [c, ...others].slice(0, n);
   }
 
   Arena.Effects.add({
@@ -106,6 +106,9 @@
   }
 
   function restore(battle, t) {
+
+    battle.restoreMaxHp(t);
+    for (const ab of Object.keys(t._abilityLost || {})) battle.restoreAbility(t, ab);
     if (t.hp < t.maxHp) battle.heal(t, t.maxHp - Math.max(0, t.hp), "Wish");
     for (const e of [...t.effects]) {
       const d = Arena.Effects.def(e.key);
@@ -117,7 +120,7 @@
   }
 
   const wish = {
-    ...base({ name: "Wish", level: 9, text: "Duplicate any spell of level 8 or lower (cast it at once, free: no slot, components or casting time), or wish for one of these, at the cost of the stress (Strength 3, and every spell you cast afterwards deals you 2d8 Necrotic damage per level): Instant Health (up to ten allies you can see regain all hit points and shake off Charmed, Petrified and curses), Resistance to a damage type, or immunity to one of the enemies' spells, for up to ten allies you can see." }),
+    ...base({ name: "Wish", level: 9, text: "Duplicate any spell of level 8 or lower (cast it at once, free: no slot, components or casting time), or wish for one of these, at the cost of the stress (Strength 3, and every spell you cast afterwards deals you 2d8 Necrotic damage per level): Instant Health (you and up to twenty allies you can see regain all hit points and lose everything Greater Restoration ends: Charmed, Petrified, curses, one Exhaustion level, drained abilities and Hit Point maximum), Resistance to a damage type, or immunity to one of the enemies' spells, for up to ten allies you can see." }),
     target: { type: "none" },
     summary: () => "duplicate a spell, or heal, protect or ward ten allies",
     usable(battle, actor) { return actor._noMoreWish ? "The stress of Wish: you can never cast it again" : true; },
@@ -136,7 +139,7 @@
       });
       battle.log(`${actor.name} casts Wish.`, { actor });
       if (mode === "health") {
-        for (const t of tenAllies(battle, actor, (a, b) => (b.maxHp - b.hp) - (a.maxHp - a.hp))) restore(battle, t);
+        for (const t of tenAllies(battle, actor, (a, b) => (b.maxHp - b.hp) - (a.maxHp - a.hp), 21)) restore(battle, t);
         battle.log(`Wounds close and spells fall away: Instant Health.`, { actor });
         return this.noStress ? undefined : stress(battle, actor);
       }

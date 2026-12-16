@@ -10,7 +10,7 @@
   const { base } = Arena.Spells.builders;
   const cap = s => s[0].toUpperCase() + s.slice(1);
   const typeOf = c => (c.template.type || (c.kind === "hero" ? "humanoid" : "")).toLowerCase();
-  const OTHERWORLDLY = /celestial|elemental|fey|fiend|undead/;
+  const OTHERWORLDLY = /aberration|celestial|elemental|fey|fiend|undead/;
 
   const LONG = /hour|day|until dispelled|10 minutes/i;
 
@@ -78,9 +78,14 @@
   Arena.Effects.add({
     heroesFeast: {
       name: "Heroes' Feast", tone: "good", conditionImmune: ["poisoned", "frightened"],
-      text: "Immune to Poison damage and to being Poisoned or Frightened; Advantage on Wisdom saves; higher hit point maximum.",
-      immune: () => ["poison"],
-      saveMods(ctx) { if (ctx.ability === "wis") ctx.adv("Heroes' Feast"); }
+      text: "Resistance to Poison damage; immune to being Poisoned or Frightened; higher hit point maximum.",
+      resist: () => ["poison"]
+    },
+    symbolDiscord: {
+      name: "Discord (Symbol)", tone: "bad",
+      text: "Argues with everyone around it: Disadvantage on attack rolls and ability checks.",
+      attackerMods(ctx) { ctx.dis("Symbol of Discord"); },
+      checkMods(ctx) { ctx.dis("Symbol of Discord"); }
     },
     regenerating: {
       name: "Regenerate", tone: "good",
@@ -113,7 +118,7 @@
 
   const list = [
     prefightOnly({
-      name: "Heroes' Feast", level: 6, text: "Cast before the fight (10 minutes, then an hour of feasting): you and your allies are immune to Poison damage and to being Poisoned or Frightened, have Advantage on Wisdom saves, and gain 2d10 hit points and as much hit point maximum.",
+      name: "Heroes' Feast", level: 6, text: "Cast before the fight (10 minutes, then an hour of feasting): up to twelve of you and your allies have Resistance to Poison damage, are immune to being Poisoned or Frightened, and gain 2d10 hit points and as much hit point maximum.",
       extra: {
         prefight(battle, c) {
           const r = D().roll("2d10");
@@ -148,9 +153,9 @@
       }
     }),
     prefightOnly({
-      name: "Symbol", level: 7, text: "Cast before the fight (1 minute): a symbol is inscribed halfway between you and the enemy. When an enemy comes within 5 feet of it, every enemy within 60 feet of it is affected once: Death (Constitution save, 10d10 Necrotic, half on a success) or Stunning (Wisdom save or Stunned for a minute, repeating the save each turn). (The other symbols, and the lingering area, aren't simulated.)",
+      name: "Symbol", level: 7, text: "Cast before the fight (1 minute): a symbol is inscribed halfway between you and the enemy. When an enemy comes within 5 feet of it, every enemy within 60 feet of it is affected once: Death (Constitution save, 10d10 Necrotic, half on a success), Discord (Wisdom save or Disadvantage on attack rolls and ability checks for a minute), Pain (Constitution save or Incapacitated for a minute), Sleep (Wisdom save or Unconscious; wakes when damaged or shaken) or Stunning (Wisdom save or Stunned for a minute). (Fear, and creatures entering the lingering area later, aren't simulated.)",
       extra: {
-        prefightChoices: () => [{ id: "death", label: "Death (10d10 necrotic)" }, { id: "stunning", label: "Stunning" }],
+        prefightChoices: () => [{ id: "death", label: "Death (10d10 necrotic)" }, { id: "discord", label: "Discord" }, { id: "pain", label: "Pain" }, { id: "sleep", label: "Sleep" }, { id: "stunning", label: "Stunning" }],
         prefight(battle, c, slot, choice) {
           const kind = choice || "death", dc = R().casting(c, Arena.Spells.byId.symbol).dc;
           const p = wardSpot(battle, c);
@@ -160,9 +165,12 @@
               b.log(`The Symbol of ${cap(kind)} flares!`, { actor: c });
               const r = kind === "death" ? D().roll("10d10") : null;
               for (const t of b.enemiesOf(c).filter(t => R().isActive(t) && !R().isRemoved(t) && b.distance({ x: p.x, y: p.y, size: 1 }, t) <= 60)) {
-                const s = await b.savingThrow(t, kind === "death" ? "con" : "wis", dc, { label: "Symbol", by: c, against: kind === "death" ? null : "stunned" });
+                const ability = kind === "death" || kind === "pain" ? "con" : "wis";
+                const effect = { discord: "symbolDiscord", pain: "incapacitated", sleep: "sleeping", stunning: "stunned" }[kind];
+                const s = await b.savingThrow(t, ability, dc, { label: "Symbol", by: c, against: { pain: "incapacitated", stunning: "stunned" }[kind] || null });
                 if (kind === "death") { const amt = b.saveDamage(t, r.total, s.success, true, "con"); if (amt) await b.dealDamage(t, amt, "necrotic", { attacker: c, detail: `Symbol: ${r.text}` }); }
-                else if (!s.success) b.addEffect(t, "stunned", { source: c, data: { saveEnds: { ability: "wis", dc } } });
+
+                else if (!s.success) b.addEffect(t, effect, { source: c, ends: kind === "sleep" ? null : b.oneMinute(c) });
               }
             }
           });
