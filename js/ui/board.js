@@ -9,6 +9,70 @@
   let lastTurnId = null;
   const MIN_CELL = 4, MAX_CELL = 96;
 
+  const ISO_K = 0.72;
+  const ISO_FT = 0.17;
+  const VIEW_KEY = "arena.view";
+  const view3 = (() => { try { return { iso: false, rot: 0, walls: "tall", ...JSON.parse(localStorage.getItem(VIEW_KEY) || "{}") }; } catch (e) { return { iso: false, rot: 0, walls: "tall" }; } })();
+  const saveView = () => { try { localStorage.setItem(VIEW_KEY, JSON.stringify(view3)); } catch (e) {   } };
+  let iso = null;
+
+  const isoFor = g => view3.iso && !g.hex;
+
+  function rotFwd(x, y) {
+    const { W, H, rot } = iso;
+    return rot === 1 ? [H - y, x] : rot === 2 ? [W - x, H - y] : rot === 3 ? [y, W - x] : [x, y];
+  }
+  function rotBack(u, v) {
+    const { W, H, rot } = iso;
+    return rot === 1 ? [v, H - u] : rot === 2 ? [W - u, H - v] : rot === 3 ? [W - v, u] : [u, v];
+  }
+
+  function isoPt(u, v, ft = 0) {
+    const s = iso.S * iso.k;
+    return { x: (u - v + iso.RH) * s, y: (u + v) * s / 2 + iso.top - ft * ISO_FT * s };
+  }
+
+  function toPx(x, y, ft = 0) {
+    if (!iso) return { x: x * cellPx, y: y * cellPx };
+    const [u, v] = rotFwd(x, y);
+    return isoPt(u, v, ft);
+  }
+
+  function fromPx(px, py) {
+    if (!iso) return { x: px / cellPx, y: py / cellPx };
+    const s = iso.S * iso.k, d = px / s - iso.RH, t = (py - iso.top) * 2 / s;
+    const [x, y] = rotBack((t + d) / 2, (t - d) / 2);
+    return { x, y };
+  }
+
+  function ground() {
+    const { W, H, S, k, rot, RH, top } = iso;
+    const R = [[1, 0, 0, 1, 0, 0], [0, 1, -1, 0, H * S, 0], [-1, 0, 0, -1, W * S, H * S], [0, -1, 1, 0, 0, W * S]][rot];
+    return new DOMMatrix([k, k / 2, -k, k / 2, RH * S * k, top]).multiply(new DOMMatrix(R));
+  }
+
+  function standFt(g, x, y) {
+    if (!g.inBounds(x, y)) return 0;
+    const t = g.get(x, y), low = view3.walls === "low";
+    if (t === "wall") {
+
+      let top = 0;
+      if (g.floorFt && !TREES.has(Arena.TileArt?.lookAt(g, x, y))) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (g.inBounds(x + dx, y + dy)) top = Math.max(top, g.floorFt(x + dx, y + dy) || 0);
+      return low ? top + 2.5 : Math.max(10, top + 5);
+    }
+    if (t === "low") return (g.floorFt?.(x, y) || 0) + (low ? 1.5 : 3);
+    return g.floorFt?.(x, y) || 0;
+  }
+
+  const tokenPx = c => tokenSpan(c) * cellPx * (iso ? iso.k * 1.25 : 1);
+
+  function tokenMid(c, at = c) {
+    const m = G.center({ ...c, x: at.x, y: at.y, size: at.size ?? c.size });
+    if (!iso) return toPx(m.x, m.y);
+    const p = toPx(m.x, m.y, c.z || 0);
+    return { x: p.x, y: p.y - tokenPx(c) * 0.42 };
+  }
+
   const REACH = 1, RANGE = 2, PATH = 4, CONE = 8, ZONE_BLUE = 16, ZONE_RED = 32, ZONE_HAZARD = 64;
 
   function initials(name) {
@@ -85,7 +149,8 @@
 
   function cellFromEvent(app, e) {
     const rect = boardEl.getBoundingClientRect();
-    const { x, y } = G.cellAt((e.clientX - rect.left) / cellPx, (e.clientY - rect.top) / cellPx);
+    const p = fromPx(e.clientX - rect.left, e.clientY - rect.top);
+    const { x, y } = iso ? { x: Math.floor(p.x), y: Math.floor(p.y) } : G.cellAt(p.x, p.y);
     return app.grid.inBounds(x, y) ? { x, y } : null;
   }
 
@@ -134,6 +199,23 @@
     }, { passive: false });
     wrapEl.addEventListener("click", e => {
       const b = e.target.closest("[data-zoom]");
+      const v = e.target.closest("[data-view]");
+      if (v) {
+        const what = v.dataset.view;
+        if (what === "iso") view3.iso = !view3.iso;
+        if (what === "turn") view3.rot = (view3.rot + 1) % 4;
+        if (what === "walls") view3.walls = view3.walls === "low" ? "tall" : "low";
+        saveView();
+
+        const sr = scrollEl.getBoundingClientRect(), br = boardEl.getBoundingClientRect();
+        const mid = fromPx(sr.left + sr.width / 2 - br.left, sr.top + sr.height / 2 - br.top);
+        layout(app);
+        const p = toPx(mid.x, mid.y), br2 = boardEl.getBoundingClientRect();
+        scrollEl.scrollLeft += br2.left + p.x - (sr.left + sr.width / 2);
+        scrollEl.scrollTop += br2.top + p.y - (sr.top + sr.height / 2);
+        app.render();
+        return;
+      }
       if (!b) return;
       if (b.dataset.zoom === "fit") { app.zoom = null; app.render(); }
       else zoomBy(app, b.dataset.zoom === "in" ? 1.25 : 0.8);
@@ -164,7 +246,8 @@
         painting = false;
         if (start) start.moved = true;
         const m = mid(), br = boardEl.getBoundingClientRect();
-        pinch = { dist: dist(), px: cellPx, gx: (m.clientX - br.left) / cellPx, gy: (m.clientY - br.top) / cellPx, sl: scrollEl.scrollLeft, st: scrollEl.scrollTop, mx: m.clientX, my: m.clientY };
+        const gp = fromPx(m.clientX - br.left, m.clientY - br.top);
+        pinch = { dist: dist(), px: cellPx, gx: gp.x, gy: gp.y, sl: scrollEl.scrollLeft, st: scrollEl.scrollTop, mx: m.clientX, my: m.clientY };
       }
     });
     boardEl.addEventListener("pointermove", e => {
@@ -175,9 +258,9 @@
         const m = mid();
         const next = Math.max(MIN_CELL, Math.min(MAX_CELL, Math.round(pinch.px * dist() / pinch.dist)));
         if (next !== cellPx) { app.zoom = next; layout(app); }
-        const br = boardEl.getBoundingClientRect();
-        scrollEl.scrollLeft += br.left + pinch.gx * cellPx - m.clientX;
-        scrollEl.scrollTop += br.top + pinch.gy * cellPx - m.clientY;
+        const br = boardEl.getBoundingClientRect(), p = toPx(pinch.gx, pinch.gy);
+        scrollEl.scrollLeft += br.left + p.x - m.clientX;
+        scrollEl.scrollTop += br.top + p.y - m.clientY;
         app.render();
         return;
       }
@@ -220,6 +303,10 @@
   function fitCell(app) {
     const g = app.grid;
     const availW = scrollEl.clientWidth - 16, availH = scrollEl.clientHeight - 16, size = G.boardSize(g);
+    if (isoFor(g)) {
+      const n = g.width + g.height;
+      return Math.max(MIN_CELL, Math.min(64, Math.floor(Math.min(availW / (n * ISO_K), availH / (n * ISO_K / 2 + 12 * ISO_FT * ISO_K)))));
+    }
     return Math.max(MIN_CELL, Math.min(64, Math.floor(Math.min(availW / size.w, availH / size.h))));
   }
 
@@ -229,22 +316,39 @@
     if (next === old) return;
     const sr = scrollEl.getBoundingClientRect(), br = boardEl.getBoundingClientRect();
     const ax = e ? e.clientX : sr.left + sr.width / 2, ay = e ? e.clientY : sr.top + sr.height / 2;
-    const gx = (ax - br.left) / old, gy = (ay - br.top) / old;
+    const gp = fromPx(ax - br.left, ay - br.top);
     app.zoom = next;
     layout(app);
-    const br2 = boardEl.getBoundingClientRect();
-    scrollEl.scrollLeft += br2.left + gx * next - ax;
-    scrollEl.scrollTop += br2.top + gy * next - ay;
+    const br2 = boardEl.getBoundingClientRect(), p = toPx(gp.x, gp.y);
+    scrollEl.scrollLeft += br2.left + p.x - ax;
+    scrollEl.scrollTop += br2.top + p.y - ay;
     app.render();
   }
 
   function layout(app) {
     const g = app.grid;
     cellPx = app.zoom ? Math.max(MIN_CELL, Math.min(MAX_CELL, app.zoom)) : fitCell(app);
-    boardEl.style.setProperty("--cell", cellPx + "px");
+    iso = null;
+    if (isoFor(g)) {
+      const rot = view3.rot % 4, W = g.width, H = g.height, odd = rot % 2 === 1;
+      iso = { W, H, rot, RW: odd ? H : W, RH: odd ? W : H, S: cellPx, k: ISO_K, top: Math.ceil(12 * ISO_FT * cellPx * ISO_K) };
+    }
+    boardEl.style.setProperty("--cell", (iso ? cellPx * ISO_K * 1.25 : cellPx) + "px");
     const size = G.boardSize(g);
-    boardEl.style.width = Math.ceil(size.w * cellPx) + "px";
-    boardEl.style.height = Math.ceil(size.h * cellPx) + "px";
+    if (iso) {
+      const n = iso.RW + iso.RH, s = cellPx * ISO_K;
+      boardEl.style.width = Math.ceil(n * s) + "px";
+      boardEl.style.height = Math.ceil(n * s / 2 + iso.top + s) + "px";
+    } else {
+      boardEl.style.width = Math.ceil(size.w * cellPx) + "px";
+      boardEl.style.height = Math.ceil(size.h * cellPx) + "px";
+    }
+    boardEl.classList.toggle("iso", !!iso);
+    wrapEl.querySelector("[data-view=iso]")?.setAttribute("aria-pressed", String(!!iso));
+    const wb = wrapEl.querySelector("[data-view=walls]");
+    if (wb) wb.textContent = view3.walls === "low" ? "Low walls" : "Walls";
+    wrapEl.classList.toggle("iso", !!iso);
+    wrapEl.classList.toggle("hexmap", !!g.hex);
     boardEl.classList.toggle("hex", !!g.hex);
     boardEl.classList.toggle("tiny", cellPx < 18);
   }
@@ -255,6 +359,15 @@
     const left = Math.max(0, sr.left - br.left), top = Math.max(0, sr.top - br.top);
     const right = Math.min(br.width, sr.right - br.left), bottom = Math.min(br.height, sr.bottom - br.top);
     const px = { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
+    if (iso) {
+
+      const cs = [[left, top], [right, top], [left, bottom + 12 * ISO_FT * cellPx * ISO_K], [right, bottom + 12 * ISO_FT * cellPx * ISO_K]].map(([a, b]) => fromPx(a, b));
+      const xs = cs.map(c => c.x), ys = cs.map(c => c.y);
+      const box = { x0: Math.max(0, Math.floor(Math.min(...xs)) - 1), y0: Math.max(0, Math.floor(Math.min(...ys)) - 1),
+        x1: Math.min(g.width - 1, Math.ceil(Math.max(...xs)) + 1), y1: Math.min(g.height - 1, Math.ceil(Math.max(...ys)) + 1) };
+      if (box.x0 > box.x1 || box.y0 > box.y1) return { px, x0: 0, y0: 0, x1: -1, y1: -1 };
+      return { px, ...box };
+    }
     return { px, ...G.cellsInRect(g, left / cellPx, top / cellPx, right / cellPx, bottom / cellPx) };
   }
 
@@ -415,7 +528,10 @@
     ctx.clearRect(0, 0, w, hgt);
     if (!px.width || !px.height) return;
 
-    ctx.setTransform(dpr, 0, 0, dpr, -px.left * dpr, -px.top * dpr);
+    const D = new DOMMatrix([dpr, 0, 0, dpr, -px.left * dpr, -px.top * dpr]);
+    ctx.setTransform(iso ? D.multiply(ground()) : D);
+
+    const fpx = iso ? { left: view.x0 * cellPx, top: view.y0 * cellPx, width: (view.x1 - view.x0 + 1) * cellPx, height: (view.y1 - view.y0 + 1) * cellPx } : px;
     const col = palette();
     const pic = !!g.bg, shade = pic ? pictureShade(app, g) : 1;
     const S = cellPx, lines = S >= 6 && !(pic && g.bg.lines === false);
@@ -428,8 +544,8 @@
     if (themed) Arena.TileArt.begin(S, dpr);
     if (pic) {
       ctx.fillStyle = col.floor;
-      ctx.fillRect(px.left, px.top, px.width, px.height);
-      drawPicture(g, px, S);
+      ctx.fillRect(fpx.left, fpx.top, fpx.width, fpx.height);
+      drawPicture(g, fpx, S);
     }
     if (g.hex) return drawHexes(app, view, hl, col, st, hover, themed, dpr, pic, shade, lines);
     const strokeInset = (x, y, width, color) => {
@@ -445,6 +561,12 @@
       }
       for (let x = view.x0; x <= view.x1; x++) {
         const t = g.get(x, y);
+        if (iso && isThinWall(g, x, y)) {
+
+          const nb = [[0, 1], [1, 0], [0, -1], [-1, 0]].map(([dx, dy]) => [x + dx, y + dy]).find(([nx, ny]) => g.inBounds(nx, ny) && g.get(nx, ny) === "floor");
+          if (themed && nb) Arena.TileArt.drawCell(ctx, g, nb[0], nb[1], S, dpr, x * S, y * S);
+          continue;
+        }
         if (themed && Arena.TileArt.drawCell(ctx, g, x, y, S, dpr, x * S, y * S) !== false) continue;
         if (t === "wall") {
           ctx.fillStyle = col.wall; ctx.fillRect(x * S, y * S, S, S);
@@ -463,8 +585,14 @@
       }
     }
     ctx.globalAlpha = 1;
-    if (themed) Arena.TileArt.drawPieces(ctx, g, view, S, (x, y) => ({ x: x * S, y: y * S }));
-    drawDoors(g, view, S, (x, y) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S }));
+    if (themed && iso) {
+
+      if (S >= 10) for (const p of standPieces(g).flat) {
+        if (p.x + p.w < view.x0 - 1 || p.x > view.x1 + 1 || p.y + p.h < view.y0 - 1 || p.y > view.y1 + 1) continue;
+        Arena.TileArt.drawPiece(ctx, p, p.x * S, p.y * S, S);
+      }
+    } else if (themed) Arena.TileArt.drawPieces(ctx, g, view, S, (x, y) => ({ x: x * S, y: y * S }));
+    if (!iso) drawDoors(g, view, S, (x, y) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S }));
 
     if (lines) {
       ctx.fillStyle = col.line;
@@ -472,7 +600,7 @@
       for (let y = view.y0; y <= view.y1; y++) ctx.fillRect(view.x0 * S, y * S + S - 1, (view.x1 - view.x0 + 1) * S, 1);
     }
 
-    drawSiege(g, view, S, (x, y) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S }));
+    if (!iso) drawSiege(g, view, S, (x, y) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S }));
     drawLights(g, view, S, (x, y) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S }));
     drawLight(app, view, S);
 
@@ -485,6 +613,498 @@
       else if (f & ZONE_RED) strokeInset(x, y, 2, "rgba(176, 60, 60, .55)");
     }
     if (hover && g.inBounds(hover.x, hover.y)) strokeInset(hover.x, hover.y, 2, col.blue);
+    if (iso) drawIso(app, view, D, col, themed, dpr);
+  }
+
+  const TREES = new Set(["tree", "dead-tree", "bush"]);
+
+  const SHAPED = new Set(["tower", "tree", "dead-tree", "bush", "stump", "barrel", "crate", "well", "fountain", "table", "chair", "log", "stall"]);
+
+  const LEAF = { tree: ["#9fb965", "#6e8c42", "#4a662e", "#2e4220"], bush: ["#a3b86a", "#728a45", "#506733", "#334726"] };
+
+  const THIN = new Set(["fence", "crumbled", "merlons", "brick"]);
+  function isThinWall(g, x, y) {
+    if (g.get(x, y) !== "low") return false;
+    const look = Arena.TileArt && (g.theme || "plain") !== "plain" ? Arena.TileArt.lookAt(g, x, y) : null;
+    return !look || THIN.has(look);
+  }
+
+  function shade(hex, f) {
+    const m = /^#([0-9a-f]{6})$/i.exec(hex);
+    if (!m) return hex;
+    const n = parseInt(m[1], 16), c = k => Math.max(0, Math.min(255, Math.round(((n >> k) & 255) * f)));
+    return `rgb(${c(16)},${c(8)},${c(0)})`;
+  }
+  let pieceIdx = { list: null, walls: "", map: new Map(), flat: [] };
+  function standPieces(g) {
+    const list = Arena.TileArt.pieces(g);
+    if (pieceIdx.list === list && pieceIdx.walls === view3.walls) return pieceIdx;
+    const map = new Map(), flat = [];
+    for (const p of list) {
+      let up = false;
+      for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) if (standFt(g, x, y) > 0) { map.set(y * g.width + x, p); up = true; }
+      if (!up) flat.push(p);
+    }
+    return (pieceIdx = { list, walls: view3.walls, map, flat });
+  }
+
+  function drawIso(app, view, D, col, themed, dpr) {
+    const g = app.grid, S = iso.S, G0 = ground(), s = S * iso.k;
+    if (view.x1 < view.x0) return;
+
+    ctx.setTransform(D.multiply(G0));
+    for (const c of app.creatures()) {
+      if (c.dead || hiddenFromPlayer(app, c)) continue;
+      const m = G.center(c);
+      ctx.fillStyle = "rgba(0,0,0,.28)";
+      ctx.beginPath(); ctx.arc(m.x * S, m.y * S, tokenSpan(c) * S * (c.z > 0 ? 0.3 : 0.42), 0, Math.PI * 2); ctx.fill();
+    }
+
+    const looks = [];
+    if (app.hoverCell) looks.push(app.hoverCell);
+    for (const c of app.creatures()) if (!c.dead && !hiddenFromPlayer(app, c)) for (const f of G.footprint(c.x, c.y, c.size)) looks.push(f);
+    const reach = Math.ceil((view3.walls === "low" ? 2.5 : 10) * ISO_FT * 2);
+    const clear = new Set();
+    for (const f of looks) {
+      const [u, v] = rotFwd(f.x + 0.5, f.y + 0.5);
+      for (let i = 0; i <= reach; i++) for (let j = 0; j <= reach; j++) {
+        if (!(i + j) || Math.abs(i - j) > 1 || i + j > reach) continue;
+        const [x, y] = rotBack(u + i, v + j).map(Math.floor);
+        clear.add(y * g.width + x);
+      }
+    }
+
+    const SP = themed && S >= 10 ? standPieces(g) : null;
+    const depthOf = (x, y) => { const [u, v] = rotFwd(x, y); return u + v; };
+    const items = [], seenPc = new Set();
+    const cellsSee = (x0, y0, w, h) => { for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (clear.has(y * g.width + x)) return true; return false; };
+    for (let y = view.y0; y <= view.y1; y++) for (let x = view.x0; x <= view.x1; x++) {
+      const pc = SP?.map.get(y * g.width + x);
+      if (pc && SHAPED.has(pc.kind)) {
+        if (!seenPc.has(pc)) { seenPc.add(pc); items.push({ d: depthOf(pc.x + pc.w / 2, pc.y + pc.h / 2), see: cellsSee(pc.x, pc.y, pc.w, pc.h), draw: () => shapedPiece(pc) }); }
+        continue;
+      }
+      if (!pc && isThinWall(g, x, y)) { items.push({ d: depthOf(x + 0.5, y + 0.5), see: clear.has(y * g.width + x), draw: () => thinWall(x, y) }); continue; }
+      const h = standFt(g, x, y);
+      if (h > 0) items.push({ d: depthOf(x + 0.5, y + 0.5), see: clear.has(y * g.width + x), draw: () => block(x, y, h, 0, pc) });
+    }
+    if (g.doors?.size) for (const dr of g.doors.values()) {
+      if (dr.x < view.x0 || dr.x > view.x1 || dr.y < view.y0 || dr.y > view.y1) continue;
+      items.push({ d: depthOf(dr.x + 0.5, dr.y + 0.5), see: clear.has(dr.y * g.width + dr.x), draw: () => door(dr) });
+    }
+    if (g.siege?.length) for (const w of g.siege) {
+      if (w.x + w.size - 1 < view.x0 - 1 || w.x > view.x1 + 1 || w.y + w.size - 1 < view.y0 - 1 || w.y > view.y1 + 1) continue;
+      items.push({ d: depthOf(w.x + w.size / 2, w.y + w.size / 2), see: cellsSee(w.x, w.y, w.size, w.size), draw: () => siege(w) });
+    }
+    items.sort((p, q) => p.d - q.d);
+
+    const hAt = (u, v) => { const [x, y] = rotBack(u + 0.5, v + 0.5).map(Math.floor); return standFt(g, x, y); };
+    const art = (x, y) => {
+      if (themed && S >= 10 && Arena.TileArt.drawCell(ctx, g, x, y, S, dpr, 0, 0) !== false) return;
+      ctx.fillStyle = col.wall; ctx.fillRect(0, 0, S, S);
+    };
+    const lift = ft => D.multiply(new DOMMatrix([1, 0, 0, 1, 0, -ft * ISO_FT * s])).multiply(G0);
+
+    const onto = (p0, p1, p2) => ctx.setTransform(D.multiply(new DOMMatrix([(p1.x - p0.x) / S, (p1.y - p0.y) / S, (p2.x - p0.x) / S, (p2.y - p0.y) / S, p0.x, p0.y])));
+
+    function block(x, y, h, zb = 0, pc = null, from = null) {
+      const [u, v] = rotFwd(x + 0.5, y + 0.5).map(Math.floor), [ax, ay] = from || [x, y];
+      const up = (a, b) => isoPt(a, b, h), dn = (a, b) => isoPt(a, b, zb);
+
+      const stone = themed && (Arena.TileArt.lookAt(g, ax, ay) === "battlement" || (g.floorFt?.(x, y) || 0) > 0);
+      const sideArt = () => {
+        if (!stone) return art(ax, ay);
+        ctx.fillStyle = "#9a958c"; ctx.fillRect(0, 0, S, S);
+        ctx.fillStyle = "rgba(40,36,30,.22)";
+        const rows = Math.max(1, Math.round((h - zb) / 2.5));
+        for (let i = 1; i < rows; i++) ctx.fillRect(0, i * S / rows - 0.5, S, 1);
+        for (let i = 0; i < rows; i++) ctx.fillRect(((i % 2) * 0.5 + 0.25) * S, i * S / rows, 1, S / rows);
+      };
+      if (hAt(u + 1, v) < h) { onto(up(u + 1, v), up(u + 1, v + 1), dn(u + 1, v)); sideArt(); ctx.fillStyle = "rgba(10,8,20,.3)"; ctx.fillRect(0, 0, S, S); }
+      if (hAt(u, v + 1) < h) { onto(up(u, v + 1), up(u + 1, v + 1), dn(u, v + 1)); sideArt(); ctx.fillStyle = "rgba(10,8,20,.5)"; ctx.fillRect(0, 0, S, S); }
+      ctx.setTransform(lift(h));
+      ctx.save(); ctx.translate(x * S, y * S); art(ax, ay);
+      if (pc) { ctx.beginPath(); ctx.rect(0, 0, S, S); ctx.clip(); Arena.TileArt.drawPiece(ctx, pc, (pc.x - x) * S, (pc.y - y) * S, S); }
+      ctx.restore();
+      ctx.strokeStyle = "rgba(0,0,0,.25)"; ctx.lineWidth = 1 / iso.k;
+      ctx.strokeRect(x * S, y * S, S, S);
+    }
+
+    function box(x0, y0, x1, y1, zb, zt, colour, top = null) {
+      const [ua, va] = rotFwd(x0, y0), [ub, vb] = rotFwd(x1, y1);
+      const u0 = Math.min(ua, ub), u1 = Math.max(ua, ub), v0 = Math.min(va, vb), v1 = Math.max(va, vb);
+      const P = (u, v, z) => isoPt(u, v, z);
+      ctx.setTransform(D);
+      ctx.strokeStyle = "rgba(20,14,8,.45)"; ctx.lineWidth = Math.max(0.5, s / 60); ctx.lineJoin = "round";
+      poly([P(u1, v0, zb), P(u1, v1, zb), P(u1, v1, zt), P(u1, v0, zt)], shade(colour, 0.78));
+      poly([P(u0, v1, zb), P(u1, v1, zb), P(u1, v1, zt), P(u0, v1, zt)], shade(colour, 0.6));
+      poly([P(u0, v0, zt), P(u1, v0, zt), P(u1, v1, zt), P(u0, v1, zt)], top || shade(colour, 1.08));
+    }
+    function poly(pts, fill) {
+      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill(); ctx.stroke();
+    }
+
+    function boxes(list) {
+      list.sort((p, q) => depthOf((p[0] + p[2]) / 2, (p[1] + p[3]) / 2) - depthOf((q[0] + q[2]) / 2, (q[1] + q[3]) / 2) || p[4] - q[4]);
+      for (const b of list) box(...b);
+    }
+
+    function drum(cx, cy, r, zb, zt, colour, topFill = null) {
+      const [cu, cv] = rotFwd(cx, cy), a = isoPt(cu, cv, zb), b = isoPt(cu, cv, zt);
+      const rx = r * s * Math.SQRT2, ry = rx / 2;
+      ctx.setTransform(D);
+      const grad = ctx.createLinearGradient(a.x - rx, 0, a.x + rx, 0);
+      grad.addColorStop(0, shade(colour, 1.1)); grad.addColorStop(0.45, colour); grad.addColorStop(1, shade(colour, 0.62));
+      ctx.fillStyle = grad;
+      ctx.beginPath(); ctx.moveTo(b.x - rx, b.y); ctx.lineTo(a.x - rx, a.y);
+      ctx.ellipse(a.x, a.y, rx, ry, 0, Math.PI, 0, true); ctx.lineTo(b.x + rx, b.y); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = "rgba(20,14,8,.35)"; ctx.lineWidth = Math.max(0.5, s / 60); ctx.stroke();
+      if (topFill) { ctx.fillStyle = topFill; ctx.beginPath(); ctx.ellipse(b.x, b.y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); }
+      return { a, b, rx, ry };
+    }
+
+    function crown(cx, cy, z, r, seed, leaf) {
+      const [cu, cv] = rotFwd(cx, cy), c = isoPt(cu, cv, z), R = r * s * 1.35;
+      const rnd = k => { const t = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453; return t - Math.floor(t); };
+      ctx.setTransform(D);
+      const N = 18, pts = [];
+      for (let k = 0; k < N; k++) {
+        const ang = (k + rnd(k) * 0.4) / N * Math.PI * 2, lump = 0.8 + 0.2 * rnd(k + 40), sn = Math.sin(ang);
+        pts.push([c.x + Math.cos(ang) * R * lump, c.y + sn * R * 0.82 * lump * (sn > 0 ? 0.75 : 1)]);
+      }
+      const outline = () => {
+        ctx.beginPath(); ctx.moveTo((pts[0][0] + pts[N - 1][0]) / 2, (pts[0][1] + pts[N - 1][1]) / 2);
+        for (let k = 0; k < N; k++) {
+          const p = pts[k], q = pts[(k + 1) % N], mx = (p[0] + q[0]) / 2, my = (p[1] + q[1]) / 2;
+
+          ctx.quadraticCurveTo(p[0] + (p[0] - c.x) * 0.12, p[1] + (p[1] - c.y) * 0.12, mx, my);
+        }
+        ctx.closePath();
+      };
+      outline(); ctx.fillStyle = leaf[1]; ctx.fill();
+      ctx.save(); outline(); ctx.clip();
+      ctx.globalAlpha *= 0.6; ctx.fillStyle = leaf[2];
+      ctx.beginPath(); ctx.ellipse(c.x + R * 0.38, c.y + R * 0.42, R * 0.95, R * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.globalAlpha /= 0.6;
+
+      const T = Math.max(14, Math.round(30 * r));
+      for (let k = 0; k < T; k++) {
+        const ang = rnd(k + 100) * Math.PI * 2, d = Math.sqrt(rnd(k + 200)) * 0.95;
+        const x = c.x + Math.cos(ang) * R * d, y = c.y + Math.sin(ang) * R * 0.75 * d, t = R * (0.09 + rnd(k + 300) * 0.07);
+        const light = -(Math.cos(ang) + Math.sin(ang)) * d;
+        ctx.fillStyle = light > 0.35 ? leaf[0] : light < -0.35 ? leaf[2] : leaf[1];
+        ctx.beginPath();
+        for (let j = 0; j < 3; j++) { const ox = (j - 1) * t * 0.75, oy = (j === 1 ? -t * 0.45 : 0); ctx.moveTo(x + ox + t * 0.6, y + oy); ctx.ellipse(x + ox, y + oy, t * 0.6, t * 0.45, -0.4, 0, Math.PI * 2); }
+        ctx.fill();
+      }
+
+      ctx.fillStyle = leaf[3];
+      for (let k = 0; k < 3 + Math.round(r * 2); k++) {
+        const ang = rnd(k + 500) * Math.PI * 2, d = 0.25 + rnd(k + 600) * 0.5;
+        ctx.globalAlpha *= 0.55;
+        ctx.beginPath(); ctx.ellipse(c.x + Math.cos(ang) * R * d, c.y + Math.sin(ang) * R * 0.6 * d, R * 0.07, R * 0.045, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha /= 0.55;
+      }
+      ctx.restore();
+      outline(); ctx.strokeStyle = leaf[3]; ctx.lineWidth = Math.max(0.6, s / 50); ctx.stroke();
+    }
+    function trunk(cx, cy, z0, z1, w) {
+      const [cu, cv] = rotFwd(cx, cy), a = isoPt(cu, cv, z0), b = isoPt(cu, cv, z1), W = s * w;
+      ctx.setTransform(D);
+      const gr = ctx.createLinearGradient(a.x - W / 2, 0, a.x + W / 2, 0);
+      gr.addColorStop(0, "#7a5636"); gr.addColorStop(1, "#3e2a1a");
+      ctx.fillStyle = gr;
+
+      ctx.beginPath(); ctx.moveTo(a.x - W * 0.8, a.y); ctx.quadraticCurveTo(a.x - W / 2, a.y - W * 0.6, a.x - W / 2.4, a.y - W * 1.2);
+      ctx.lineTo(b.x - W / 3.2, b.y); ctx.lineTo(b.x + W / 3.2, b.y); ctx.lineTo(a.x + W / 2.4, a.y - W * 1.2);
+      ctx.quadraticCurveTo(a.x + W / 2, a.y - W * 0.6, a.x + W * 0.8, a.y); ctx.closePath(); ctx.fill();
+      return { a, b };
+    }
+    function groundShadow(cx, cy, z, r) {
+      const [cu, cv] = rotFwd(cx, cy), a = isoPt(cu, cv, z);
+      ctx.setTransform(D); ctx.fillStyle = "rgba(0,0,0,.2)";
+      ctx.beginPath(); ctx.ellipse(a.x, a.y, r * s * Math.SQRT2, r * s * Math.SQRT2 / 2, 0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    const P3 = (x, y, z) => { const [u, v] = rotFwd(x, y); return isoPt(u, v, z); };
+    function line3(a, b, width, colour) {
+      const p = P3(...a), q = P3(...b);
+      ctx.setTransform(D); ctx.strokeStyle = colour; ctx.lineWidth = Math.max(1, s * width); ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); ctx.stroke();
+    }
+
+    function face(pts, fill) { ctx.setTransform(D); ctx.strokeStyle = "rgba(20,14,8,.45)"; ctx.lineWidth = Math.max(0.5, s / 60); poly(pts.map(p => P3(...p)), fill); }
+
+    function siege(w) {
+      const Sg = Arena.Siege, hs = w.size / 2, cx = w.x + hs, cy = w.y + hs, base = g.floorFt?.(w.x, w.y) || 0;
+
+      const f = { n: [0, 1], e: [-1, 0], s: [0, -1], w: [1, 0] }[w.facing] || [0, 1], r = [-f[1], f[0]];
+      const L = (a, b, z = 0) => [cx + r[0] * a + f[0] * b, cy + r[1] * a + f[1] * b, base + z];
+      const lbox = (a0, a1, b0, b1, zb, zt, colour, top) => { const p = L(a0, b0), q = L(a1, b1); return [p[0], p[1], q[0], q[1], base + zb, base + zt, colour, top]; };
+      const wood = "#a87a4a", dark = "#5c3c20", iron = "#4b5560", list = [];
+      const wheels = (a, b, rad) => { for (const sa of [-1, 1]) for (const sb of [-1, 1]) list.push(lbox(sa * a - 0.06, sa * a + 0.06, sb * b - rad, sb * b + rad, 0, rad * 4.5, "#3a2a1c")); };
+      const ready = Sg?.ready ? Sg.ready(w) : false;
+      switch (w.type) {
+        case "ballista": {
+          wheels(0.62, 0.45, 0.2);
+          list.push(lbox(-0.5, 0.5, -0.7, 0.7, 0.5, 1.3, wood), lbox(-0.07, 0.07, -0.85, 0.6, 1.3, 1.75, dark));
+          boxes(list);
+
+          const bow = [L(-0.8, -0.35, 2), L(-0.42, -0.68, 2), L(0, -0.78, 2), L(0.42, -0.68, 2), L(0.8, -0.35, 2)];
+          for (let i = 0; i < bow.length - 1; i++) line3(bow[i], bow[i + 1], 0.06, "#3b2a1a");
+          const nock = L(0, ready ? 0.35 : -0.55, 1.85);
+          line3(bow[0], nock, 0.015, "#d8d0bc"); line3(bow[4], nock, 0.015, "#d8d0bc");
+          if (w.prep >= 1) line3(L(0, 0.3, 1.85), L(0, -1.0, 1.85), 0.03, "#c9c1ad");
+          return;
+        }
+        case "cannon":
+          wheels(0.5, 0.35, 0.3);
+          list.push(lbox(-0.35, 0.35, -0.5, 0.8, 0.8, 1.4, wood), lbox(-0.2, 0.2, -0.95, 0.55, 1.4, 2.2, "#2f353c"));
+          return boxes(list);
+        case "lightning": {
+          boxes([lbox(-0.3, 0.3, -0.3, 0.3, 0, 1.2, iron)]);
+          const [x, y] = L(0, 0); drum(x, y, 0.15, base + 1.2, base + 2.8, "#b87333", "#d4955a");
+          return void drum(x, y, 0.1, base + 2.8, base + 3.3, "#6fb4e8", "#a8d8ff");
+        }
+        case "mangonel": case "keg": {
+          wheels(0.62, 0.5, 0.2);
+          list.push(lbox(-0.55, 0.55, -0.75, 0.75, 0.5, 1.2, wood));
+          for (const sa of [-0.42, 0.42]) list.push(lbox(sa - 0.06, sa + 0.06, -0.2, -0.08, 1.2, 4.2, dark));
+          list.push(lbox(-0.48, 0.48, -0.2, -0.08, 4, 4.4, dark));
+          boxes(list);
+
+          const pivot = L(0, 0.35, 1.5), tip = ready ? L(0, 0.95, 1.4) : L(0, -0.25, 4.2);
+          line3(pivot, tip, 0.08, "#6e4a2a");
+          const [x, y, z] = tip;
+          if (w.type === "keg" && w.prep >= 1) drum(x, y, 0.13, z, z + 0.9, "#7d5330", "#9b7048");
+          else drum(x, y, 0.14, z - 0.2, z + 0.3, "#5c3c20", w.prep >= 1 ? "#8d8a84" : "#3a2a1c");
+          return;
+        }
+        case "trebuchet": {
+          for (const sa of [-0.75, 0.75]) list.push(lbox(sa - 0.12, sa + 0.12, -1.35, 1.35, 0, 0.6, dark));
+          for (const sb of [-1.1, 1.1]) list.push(lbox(-0.85, 0.85, sb - 0.1, sb + 0.1, 0, 0.5, dark));
+          boxes(list);
+          for (const sa of [-0.75, 0.75]) { line3(L(sa, -0.95, 0.6), L(sa, 0, 9), 0.12, "#6e4a2a"); line3(L(sa, 0.95, 0.6), L(sa, 0, 9), 0.12, "#6e4a2a"); }
+          line3(L(-0.85, 0, 9), L(0.85, 0, 9), 0.08, "#3a2a1c");
+
+          const pivot = L(0, 0, 9), tip = ready ? L(0, 1.4, 1.2) : L(0, -1.25, 16), cw = ready ? L(0, -0.55, 12.5) : L(0, 0.5, 5.8);
+          line3(cw, tip, 0.1, "#6e4a2a");
+          boxes([[cw[0] - 0.3, cw[1] - 0.3, cw[0] + 0.3, cw[1] + 0.3, cw[2] - 1.6, cw[2] + 0.4, "#5a5550"]]);
+          if (w.prep >= 1) drum(tip[0], tip[1], 0.12, tip[2] - 0.2, tip[2] + 0.4, "#8d8a84", "#a29d93");
+          return void pivot;
+        }
+        case "ram": {
+          wheels(0.6, 0.55, 0.22);
+          list.push(lbox(-0.55, 0.55, -0.8, 0.8, 0.5, 0.8, wood));
+          for (const sa of [-0.55, 0.55]) for (const sb of [-0.75, 0.75]) list.push(lbox(sa - 0.05, sa + 0.05, sb - 0.05, sb + 0.05, 0.8, 3.6, dark));
+          list.push(lbox(-0.12, 0.12, -1.05, 0.6, 2.2, 2.6, "#6e4a2a"), lbox(-0.17, 0.17, -1.18, -0.98, 2.05, 2.75, iron));
+          boxes(list);
+
+          const roof = "#7a5a3a", slopes = [[-1, shade(roof, 0.75)], [1, roof]].map(([k, colour]) => ({ k, colour, d: depthOf(...L(k * 0.3, 0)) }));
+          slopes.sort((p, q) => p.d - q.d);
+          for (const { k, colour } of slopes) face([L(k * 0.65, -0.88, 3.5), L(0, -0.88, 5.4), L(0, 0.88, 5.4), L(k * 0.65, 0.88, 3.5)], colour);
+          return;
+        }
+        case "cauldron": {
+          for (const sa of [-0.6, 0.6]) list.push(lbox(sa - 0.06, sa + 0.06, -0.06, 0.06, 0, 6, dark));
+          list.push(lbox(-0.66, 0.66, -0.05, 0.05, 6, 6.35, dark));
+          boxes(list);
+          const [x, y] = L(0, 0);
+          line3(L(-0.2, 0, 4), L(0, 0, 6), 0.015, "#3c3d40"); line3(L(0.2, 0, 4), L(0, 0, 6), 0.015, "#3c3d40");
+          return void drum(x, y, 0.35, base + 2.6, base + 4, "#2f2f33", w.prep > 0 ? "#d2662a" : "#1b1b1e");
+        }
+        default:
+          return boxes([lbox(-hs * 0.8, hs * 0.8, -hs * 0.8, hs * 0.8, 0, 2, wood)]);
+      }
+    }
+
+    function shapedPiece(pc) {
+      const cx = pc.x + pc.w / 2, cy = pc.y + pc.h / 2, base = g.floorFt?.(pc.x, pc.y) || 0, low = view3.walls === "low";
+      const big = pc.w >= 2, seed = pc.x * 31 + pc.y * 17 + (pc.v || 0);
+      switch (pc.kind) {
+        case "tower": {
+          let th = 0;
+          for (let ty = pc.y; ty < pc.y + pc.h; ty++) for (let tx = pc.x; tx < pc.x + pc.w; tx++) th = Math.max(th, standFt(g, tx, ty));
+          const d = drum(cx, cy, Math.min(pc.w, pc.h) / 2 * 0.96, 0, th, "#8a857c");
+          ctx.strokeStyle = "rgba(40,36,30,.25)"; ctx.lineWidth = 1;
+          for (let f = 5; f < th; f += 5) { ctx.beginPath(); ctx.ellipse(d.a.x, d.a.y - (d.a.y - d.b.y) * f / th, d.rx, d.ry, 0, 0, Math.PI); ctx.stroke(); }
+          ctx.setTransform(lift(th));
+          return Arena.TileArt.drawPiece(ctx, pc, pc.x * S, pc.y * S, S);
+        }
+        case "tree": {
+          const top = low ? 6 : big ? 22 : 16;
+          groundShadow(cx, cy, base, big ? 0.9 : 0.5);
+          const t = trunk(cx, cy, base, base + top * 0.62, big ? 0.3 : 0.2);
+
+          ctx.strokeStyle = "#4a3424"; ctx.lineCap = "round"; ctx.lineWidth = Math.max(1, s * (big ? 0.07 : 0.05));
+          for (const k of [-1, 1]) { ctx.beginPath(); ctx.moveTo(t.b.x, t.b.y + s * 0.3); ctx.quadraticCurveTo(t.b.x + k * s * 0.25, t.b.y, t.b.x + k * s * (big ? 0.55 : 0.35), t.b.y - s * 0.25); ctx.stroke(); }
+          return crown(cx, cy, base + top * 0.72, big ? 1.2 : 0.68, seed, LEAF.tree);
+        }
+        case "bush":
+          groundShadow(cx, cy, base, big ? 0.8 : 0.4);
+          return crown(cx, cy, base + (big ? 2.2 : 1.3), big ? 0.8 : 0.42, seed, LEAF.bush);
+        case "dead-tree": {
+          const top = low ? 6 : big ? 20 : 14;
+          groundShadow(cx, cy, base, big ? 0.6 : 0.35);
+          const t = trunk(cx, cy, base, base + top, big ? 0.2 : 0.13);
+          ctx.strokeStyle = "#4a3424"; ctx.lineCap = "round";
+          const rnd = k => { const v = Math.sin(seed * 7.1 + k * 3.7) * 9301.17; return v - Math.floor(v); };
+          for (let k = 0; k < 6; k++) {
+            const from = t.a.y + (t.b.y - t.a.y) * (0.55 + 0.45 * k / 5), side = k % 2 ? 1 : -1, len = s * (big ? 0.9 : 0.6) * (0.6 + rnd(k) * 0.5);
+            const ex = t.a.x + side * len, ey = from - len * (0.5 + rnd(k + 7) * 0.5);
+            ctx.lineWidth = Math.max(1, s * 0.05 * (1 - k / 8));
+            ctx.beginPath(); ctx.moveTo(t.a.x, from); ctx.quadraticCurveTo(t.a.x + side * len * 0.4, from - len * 0.1, ex, ey); ctx.stroke();
+            ctx.lineWidth = Math.max(0.6, s * 0.025);
+            ctx.beginPath(); ctx.moveTo(ex - side * len * 0.3, ey + len * 0.12); ctx.lineTo(ex - side * len * 0.1, ey - len * 0.35); ctx.stroke();
+          }
+          return;
+        }
+        case "stump": {
+          const d = drum(cx, cy, 0.3, base, base + 1.2, "#6e4b2c", "#b8925f");
+          ctx.strokeStyle = "rgba(90,60,30,.6)"; ctx.beginPath(); ctx.ellipse(d.b.x, d.b.y, d.rx * 0.55, d.ry * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
+          return;
+        }
+        case "barrel": {
+          const d = drum(cx, cy, 0.3, base, base + 3, "#7d5330", "#9b7048");
+          ctx.strokeStyle = "#3c3d40"; ctx.lineWidth = Math.max(1, s * 0.04);
+          for (const f of [0.22, 0.78]) { const y = d.a.y + (d.b.y - d.a.y) * f; ctx.beginPath(); ctx.ellipse(d.a.x, y, d.rx, d.ry, 0, 0, Math.PI); ctx.stroke(); }
+          return;
+        }
+        case "crate":
+          return box(pc.x + 0.14, pc.y + 0.14, pc.x + 0.86, pc.y + 0.86, base, base + 2.6, "#a87b46");
+        case "well": {
+          drum(cx, cy, 0.42, base, base + 2.6, "#8c877e", "#2d3a44");
+          const L = (dx, dy) => [pc.x + 0.5 + dx, pc.y + 0.5 + dy];
+          boxes([[...L(-0.42, -0.05), ...L(-0.34, 0.05), base + 2.6, base + 6, "#6b4a2c"], [...L(0.34, -0.05), ...L(0.42, 0.05), base + 2.6, base + 6, "#6b4a2c"],
+            [...L(-0.42, -0.04), ...L(0.42, 0.04), base + 6, base + 6.4, "#5a3d24"]]);
+          return;
+        }
+        case "fountain": {
+          const r = big ? 0.92 : 0.46;
+          drum(cx, cy, r, base, base + 1.8, "#9c978d", "#6fa9c9");
+          drum(cx, cy, r * 0.25, base + 1.8, base + (big ? 4.5 : 3), "#a29d93", "#8cc0dc");
+          return;
+        }
+        case "table": {
+          const x0 = pc.x + 0.1, y0 = pc.y + 0.1, x1 = pc.x + pc.w - 0.1, y1 = pc.y + pc.h - 0.1, wood = "#9b6a3a";
+          const leg = (x, y) => [x, y, x + 0.09, y + 0.09, base, base + 2.4, "#5c3c20"];
+          boxes([leg(x0 + 0.04, y0 + 0.04), leg(x1 - 0.13, y0 + 0.04), leg(x0 + 0.04, y1 - 0.13), leg(x1 - 0.13, y1 - 0.13)]);
+          return box(x0, y0, x1, y1, base + 2.4, base + 2.75, wood);
+        }
+        case "chair": {
+          const wood = "#8a5c32", x0 = pc.x + 0.28, y0 = pc.y + 0.28, x1 = pc.x + 0.72, y1 = pc.y + 0.72;
+
+          const back = { s: [x0, y0, x1, y0 + 0.07], n: [x0, y1 - 0.07, x1, y1], e: [x0, y0, x0 + 0.07, y1], w: [x1 - 0.07, y0, x1, y1] }[pc.facing || "s"];
+          return boxes([[x0, y0, x1, y1, base + 1.3, base + 1.5, wood], [...back, base + 1.5, base + 3.2, shade(wood, 0.9)]]);
+        }
+        case "stall": {
+
+          const wood = "#8a5c32", x0 = pc.x + 0.08, y0 = pc.y + 0.08, x1 = pc.x + pc.w - 0.08, y1 = pc.y + pc.h - 0.08;
+          const post = (x, y, zt) => [x, y, x + 0.08, y + 0.08, base, base + zt, wood];
+          boxes([post(x0, y0, 7.2), post(x1 - 0.08, y0, 7.2), post(x0, y1 - 0.08, 6.2), post(x1 - 0.08, y1 - 0.08, 6.2),
+            [x0 + 0.04, y1 - 0.45, x1 - 0.04, y1 - 0.08, base, base + 3, "#9b6a3a"]]);
+          const fruit = ["#c0392b", "#e2a53a", "#7fa03a"];
+          for (let i = 0; i < pc.w * 3; i++) { const fx = x0 + 0.15 + i * (x1 - x0 - 0.3) / (pc.w * 3 - 1); drum(fx, y1 - 0.27, 0.06, base + 3, base + 3.15, fruit[i % 3], fruit[i % 3]); }
+          const A = (pc.x + pc.y) % 2 ? "#3E7E90" : "#B4483A", B = "#F1EAD8", n = Math.round(pc.w * 4);
+          for (let i = 0; i < n; i++) {
+            const xa = x0 - 0.05 + i * (x1 - x0 + 0.1) / n, xb = xa + (x1 - x0 + 0.1) / n;
+            face([[xa, y0 - 0.05, base + 7.4], [xb, y0 - 0.05, base + 7.4], [xb, y1 + 0.12, base + 6.1], [xa, y1 + 0.12, base + 6.1]], i % 2 ? B : A);
+          }
+          return;
+        }
+        case "log": {
+          const along = pc.dir === "v" ? [pc.x + 0.25, pc.y + 0.05, pc.x + 0.75, pc.y + pc.h - 0.05] : [pc.x + 0.05, pc.y + 0.25, pc.x + pc.w - 0.05, pc.y + 0.75];
+          return box(...along, base, base + 1.6, "#6e4a2a", "#8a6640");
+        }
+      }
+    }
+
+    function thinWall(x, y) {
+      const look = themed ? Arena.TileArt.lookAt(g, x, y) : null, base = g.floorFt?.(x, y) || 0, low = view3.walls === "low";
+      if (base > 0) {
+
+        const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [x + dx, y + dy]).find(([nx, ny]) => g.inBounds(nx, ny) && g.get(nx, ny) === "floor" && (g.floorFt(nx, ny) || 0) >= base);
+        block(x, y, base, 0, null, nb || null);
+      }
+      const H = low ? 1.5 : 3;
+      const joins = [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dy]) => {
+        const nx = x + dx, ny = y + dy;
+        if (!g.inBounds(nx, ny)) return false;
+        return g.get(nx, ny) === "wall" || isThinWall(g, nx, ny) || g.doorAt?.(nx, ny);
+      });
+      const arms = joins.length ? joins : [[1, 0], [-1, 0]];
+      const cx = x + 0.5, cy = y + 0.5, list = [];
+      const arm = ([dx, dy], w, zb, zt, colour) => {
+        const ax0 = dx > 0 ? cx : dx < 0 ? x : cx - w / 2, ax1 = dx > 0 ? x + 1 : dx < 0 ? cx : cx + w / 2;
+        const ay0 = dy > 0 ? cy : dy < 0 ? y : cy - w / 2, ay1 = dy > 0 ? y + 1 : dy < 0 ? cy : cy + w / 2;
+        list.push([ax0, ay0, ax1, ay1, zb, zt, colour]);
+      };
+      if (look === "fence") {
+        const wood = "#8b6740", post = 0.13;
+        list.push([cx - post / 2, cy - post / 2, cx + post / 2, cy + post / 2, base, base + H * 1.12, shade(wood, 0.92)]);
+        for (const a of arms) for (const f of [0.38, 0.78]) arm(a, 0.06, base + H * f, base + H * f + 0.35 * H / 3, wood);
+      } else if (look === "merlons") {
+        const stone = "#9a958c";
+        list.push([cx - 0.25, cy - 0.25, cx + 0.25, cy + 0.25, base, base + 2.2, stone]);
+        for (const a of arms) arm(a, 0.5, base, base + 2.2, stone);
+
+        list.push([cx - 0.25, cy - 0.25, cx + 0.25, cy + 0.25, base + 2.2, base + (low ? 3 : 4.6), stone]);
+      } else {
+
+        const stone = look ? (look === "crumbled" ? "#8f8a80" : "#9a958c") : col.wall || "#8a8a8a";
+        const rnd = ((x * 73856093) ^ (y * 19349663)) % 1000 / 1000, top = base + H * (look === "crumbled" ? 0.65 + rnd * 0.4 : 1);
+        list.push([cx - 0.21, cy - 0.21, cx + 0.21, cy + 0.21, base, top, stone]);
+        for (const a of arms) arm(a, 0.42, base, top - (look === "crumbled" ? rnd * 0.6 : 0), stone);
+      }
+      boxes(list);
+    }
+
+    function door(dr) {
+      const along = Arena.Objects.axis(g, dr) === "y" ? "x" : "y";
+      const nbs = along === "x" ? [[dr.x - 1, dr.y], [dr.x + 1, dr.y]] : [[dr.x, dr.y - 1], [dr.x, dr.y + 1]];
+      const wallNb = nbs.find(([nx, ny]) => g.inBounds(nx, ny) && g.get(nx, ny) === "wall");
+      const wh = Math.max(0, ...nbs.map(([nx, ny]) => g.inBounds(nx, ny) && g.get(nx, ny) === "wall" ? standFt(g, nx, ny) : 0));
+      const top = Math.min(7, wh || 7), cx = dr.x + 0.5, cy = dr.y + 0.5;
+      const slab = (a0, a1, b0, b1) => along === "x" ? [cx + a0, cy + b0, cx + a1, cy + b1] : [cx + b0, cy + a0, cx + b1, cy + a1];
+      const frame = "#4a3a2c", list = [];
+      list.push([...slab(-0.5, -0.4, -0.15, 0.15), 0, top, frame], [...slab(0.4, 0.5, -0.15, 0.15), 0, top, frame]);
+      const colour = DOOR_COLOURS[dr.material] || DOOR_COLOURS.wood;
+      if (dr.kind === "portcullis") {
+        const bar = dr.material === "wood" ? "#6e4a26" : "#4a525c";
+        if (!dr.open) {
+          for (let i = 0; i <= 5; i++) { const a = -0.4 + i * 0.16; list.push([...slab(a - 0.025, a + 0.025, -0.03, 0.03), 0, top, bar]); }
+          for (const f of [0.3, 0.65]) list.push([...slab(-0.4, 0.4, -0.04, 0.04), top * f, top * f + 0.3, bar]);
+        }
+      } else if (dr.open) {
+
+        list.push([...(along === "x" ? [cx - 0.4, cy + 0.02, cx - 0.28, cy + 0.74] : [cx + 0.02, cy - 0.4, cx + 0.74, cy - 0.28]), 0, top * 0.97, colour]);
+      } else {
+        list.push([...slab(-0.4, 0.4, -0.07, 0.07), 0, top * 0.97, colour]);
+      }
+      boxes(list);
+
+      if (wh > top) block(dr.x, dr.y, wh, top, null, wallNb);
+    }
+    for (const it of items) { ctx.globalAlpha = it.see ? 0.28 : 1; it.draw(); }
+    ctx.globalAlpha = 1;
+
+    const hc = app.phase === "setup" ? app.hoverCell : null;
+    if (hc && g.inBounds(hc.x, hc.y)) {
+      ctx.setTransform(D.multiply(new DOMMatrix([1, 0, 0, 1, 0, -standFt(g, hc.x, hc.y) * ISO_FT * s])).multiply(G0));
+      ctx.strokeStyle = col.blue; ctx.lineWidth = 2 / iso.k;
+      ctx.strokeRect(hc.x * S + 1, hc.y * S + 1, S - 2, S - 2);
+    }
+
+    ctx.setTransform(D);
+    ctx.strokeStyle = "rgba(0,0,0,.35)"; ctx.lineWidth = 1; ctx.setLineDash([3, 3]);
+    for (const c of app.creatures()) {
+      const m = G.center(c), gz = app.grid.floorFt?.(Math.floor(m.x), Math.floor(m.y)) || 0;
+      if (c.dead || !(c.z > gz) || hiddenFromPlayer(app, c)) continue;
+      const a = toPx(m.x, m.y, gz), b = tokenMid(c);
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y + tokenPx(c) * 0.4); ctx.stroke();
+    }
+    ctx.setLineDash([]);
   }
 
   const DOOR_COLOURS = { wood: "#8a5a2c", glass: "rgba(150, 205, 225, .9)", stone: "#9b9a92", metal: "#5c6773" };
@@ -820,8 +1440,8 @@
     if (!cur || cur.id === lastTurnId) return;
     lastTurnId = cur.id;
     const v = viewport(app).px;
-    const m = G.center(cur), s = tokenSpan(cur) * cellPx;
-    const x0 = m.x * cellPx - s / 2, y0 = m.y * cellPx - s / 2;
+    const m = tokenMid(cur), s = tokenPx(cur);
+    const x0 = m.x - s / 2, y0 = m.y - s / 2;
     if (x0 >= v.left && y0 >= v.top && x0 + s <= v.left + v.width && y0 + s <= v.top + v.height) return;
     scrollEl.scrollLeft += x0 + s / 2 - (v.left + v.width / 2);
     scrollEl.scrollTop += y0 + s / 2 - (v.top + v.height / 2);
@@ -834,9 +1454,9 @@
     const mids = list.map(c => G.center(c)), size = G.boardSize(g);
     const x = list.length ? (Math.min(...mids.map(p => p.x)) + Math.max(...mids.map(p => p.x))) / 2 : size.w / 2;
     const y = list.length ? (Math.min(...mids.map(p => p.y)) + Math.max(...mids.map(p => p.y))) / 2 : size.h / 2;
-    const v = viewport(app).px;
-    scrollEl.scrollLeft += x * cellPx - (v.left + v.width / 2);
-    scrollEl.scrollTop += y * cellPx - (v.top + v.height / 2);
+    const v = viewport(app).px, p = toPx(x, y);
+    scrollEl.scrollLeft += p.x - (v.left + v.width / 2);
+    scrollEl.scrollTop += p.y - (v.top + v.height / 2);
   }
 
   function render(app) {
@@ -877,8 +1497,8 @@
         if (!q) { q = document.createElement("div"); q.innerHTML = `<div class="tok-face"><span>?</span></div>`; boardEl.appendChild(q); tokenEls.set(key, q); }
         q.className = "token last-seen team-" + c.team;
         q.title = "Last seen here (hidden)";
-        const qm = G.center({ ...c, x: at.x, y: at.y, size: at.size }), qs = tokenSpan({ ...c, size: at.size }) * cellPx;
-        q.style.left = qm.x * cellPx - qs / 2 + "px"; q.style.top = qm.y * cellPx - qs / 2 + "px";
+        const qm = tokenMid({ ...c, z: 0 }, at), qs = tokenPx({ ...c, size: at.size });
+        q.style.left = qm.x - qs / 2 + "px"; q.style.top = qm.y - qs / 2 + "px";
         q.style.width = q.style.height = qs + "px";
         continue;
       }
@@ -907,12 +1527,13 @@
       }
       el.className = classes.join(" ");
 
-      const mid = G.center(c), span = tokenSpan(c) * cellPx * (riding && (c.spaceSize || 1) <= (c.size || 1) ? 0.68 : 1);
-      el.style.left = mid.x * cellPx - span / 2 + "px";
-      el.style.top = mid.y * cellPx - span / 2 + "px";
+      const mid = tokenMid(c), span = tokenPx(c) * (riding && (c.spaceSize || 1) <= (c.size || 1) ? 0.68 : 1);
+      el.style.left = mid.x - span / 2 + "px";
+      el.style.top = mid.y - span / 2 - (riding && iso ? span * 0.3 : 0) + "px";
       el.style.width = el.style.height = span + "px";
 
-      el.style.zIndex = c.dead ? 1 : 2 + Math.round((c.z || 0) / 5) + (riding ? 1 : 0);
+      const depth = iso ? Math.round(rotFwd(G.center(c).x, G.center(c).y).reduce((a, b) => a + b) * 2) : 0;
+      el.style.zIndex = c.dead ? 1 : 2 + depth + Math.round((c.z || 0) / 5) + (riding ? 1 : 0);
 
       let clock = el.querySelector(".tok-clock");
       const left = c.dead ? Arena.Bodies.roundsLeft(app.battle, c) : 0;
@@ -924,8 +1545,10 @@
         clock.title = left > 0 ? `${left} round${left === 1 ? "" : "s"} left for Revivify${c.repose != null ? " (Gentle Repose)" : ""}` : "";
       }
       const alt = el.querySelector(".tok-alt");
-      alt.textContent = c.z > 0 ? `↑${c.z}` : "";
-      alt.hidden = !(c.z > 0);
+
+      const lifted = c.z > 0 && !(iso && c.z <= (app.grid.floorFt?.(c.x, c.y) || 0));
+      alt.textContent = lifted ? `↑${c.z}` : "";
+      alt.hidden = !lifted;
       el.style.setProperty("--tok", c.template.color || "#777");
       const label = initials(c.name);
       el.querySelector(".tok-face span").textContent = label;
@@ -1088,7 +1711,7 @@
   let fxLayer = null;
   const floatsAt = new Map();
 
-  function centre(c) { const m = G.center(c); return { x: m.x * cellPx, y: m.y * cellPx }; }
+  function centre(c) { return tokenMid(c); }
 
   function fx(app, ev) {
     if (!boardEl || app.phase !== "battle" || matchMedia("(prefers-reduced-motion: reduce)").matches && ev.type === "attack") return;
@@ -1106,7 +1729,7 @@
       const line = document.createElementNS(SVGNS, "line");
 
       const dx = t.x - a.x, dy = t.y - a.y, len = Math.hypot(dx, dy) || 1;
-      const ra = tokenSpan(ev.attacker) * cellPx * .45, rt = tokenSpan(ev.target) * cellPx * .45;
+      const ra = tokenPx(ev.attacker) * .45, rt = tokenPx(ev.target) * .45;
       line.setAttribute("x1", a.x + dx / len * ra); line.setAttribute("y1", a.y + dy / len * ra);
       line.setAttribute("x2", t.x - dx / len * rt); line.setAttribute("y2", t.y - dy / len * rt);
       line.style.setProperty("--len", Math.max(1, len - ra - rt));
@@ -1137,11 +1760,11 @@
     el.className = "fx-float " + kind;
     el.textContent = text;
     el.style.left = p.x + "px";
-    el.style.top = (p.y - tokenSpan(c) * cellPx * .35 - stack * Math.max(14, cellPx * .32)) + "px";
+    el.style.top = (p.y - tokenPx(c) * .35 - stack * Math.max(14, cellPx * .32)) + "px";
     el.style.animationDuration = (dur * 1.3) + "ms";
     fxLayer.appendChild(el);
     setTimeout(() => el.remove(), dur * 1.3);
   }
 
-  Arena.Board = { init, render, initials, provokersAlong, fx, artUrl, framedArt, swatch, hiddenFromPlayer };
+  Arena.Board = { init, render, initials, provokersAlong, fx, artUrl, framedArt, swatch, hiddenFromPlayer, toPx, fromPx };
 })();

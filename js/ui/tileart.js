@@ -1243,5 +1243,5 @@
     }
   }
 
-  Arena.TileArt = { THEMES, LOOKS, PIECES, BRIDGES, themeOf, lookAt, begin, drawCell, drawPieces, pieces };
+  Arena.TileArt = { THEMES, LOOKS, PIECES, BRIDGES, themeOf, lookAt, begin, drawCell, drawPieces, drawPiece, pieces };
 })();

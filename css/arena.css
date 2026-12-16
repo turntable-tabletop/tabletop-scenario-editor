@@ -273,6 +273,16 @@ a { color: var(--link); }
 .zoom button { min-width: 30px; height: 28px; border: 0; background: transparent; border-radius: 4px; font: 600 14px var(--f-ui); color: var(--ink); cursor: pointer; }
 .zoom button:hover { background: var(--blue-soft); }
 
+.board.iso { background: transparent; box-shadow: none; isolation: isolate; z-index: 0; }
+.board.iso .fx-layer { z-index: 100000; }
+.board.iso .token { transition: none; }
+.zoom .iso-only, .board-wrap.hexmap .zoom .view-iso { display: none; }
+.board-wrap.iso .zoom .iso-only { display: inline-block; }
+.zoom .view-iso { font: 700 12px var(--f-head); letter-spacing: .06em; text-transform: uppercase; }
+.zoom button[aria-pressed="true"] { background: var(--blue-soft); }
+.zoom .view-iso { border-right: 1px solid var(--line); border-radius: 4px 0 0 4px; }
+.board-wrap.iso .zoom [data-view="walls"] { border-right: 1px solid var(--line); border-radius: 0; }
+
 .token { position: absolute; pointer-events: none; padding: 1px; transition: left .14s ease-out, top .14s ease-out; z-index: 2; }
 .token.last-seen { opacity: .55; }
 .token.last-seen .tok-face { border: 2px dashed var(--team, #888); background: transparent; display: grid; place-items: center; font-weight: 700; }
