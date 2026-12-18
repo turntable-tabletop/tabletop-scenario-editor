@@ -224,5 +224,37 @@
     Object.assign(catalog, defs);
   }
 
-  Arena.Effects = { catalog, def, add };
+  function firstFailure(battle, src, target, { first, then, ability, dc, label, thenSaveEnds = false }) {
+    if (target.dead) return null;
+    const e = battle.addEffect(target, first, { source: src });
+    if (!e || e.blocked || e.sourceId !== (src?.id || null)) return e;
+    battle.log(`${target.name} is ${def(first).name}.`, { actor: src });
+    battle.addEffect(target, "stagedSave", { source: src, data: { first, then, ability, dc, label, thenSaveEnds, whileEffect: first, skip: battle.current() === target ? 1 : 0 } });
+    return e;
+  }
+
+  catalog.zoneBlinded = {
+    ...catalog.blinded, conditionKey: "blinded",
+    label: e => `Blinded${e.data?.name ? ` (${e.data.name})` : ""}`,
+    text: "Blinded while it stays inside the area."
+  };
+  catalog.stagedSave = {
+    name: "Second Save Coming", tone: "bad",
+    label: e => `${def(e.data.first).name}, then ${def(e.data.then).name}?`,
+    text: "Repeats the save at the end of its next turn: a success ends the condition, a failure brings on the worse one (First Failure / Second Failure).",
+    async onTurnEnd(battle, c, e) {
+      const d = e.data;
+      if (d.skip > 0) { d.skip--; return; }
+      const first = c.effects.find(x => x.key === d.first && x.sourceId === e.sourceId);
+      battle.removeEffect(c, e);
+      if (!first || c.dead) return;
+      const src = battle.byId(e.sourceId);
+      const save = await battle.savingThrow(c, d.ability, d.dc, { label: d.label || def(d.then).name, against: d.then, by: src });
+      battle.removeEffect(c, first);
+      if (save.success) { battle.log(`${c.name} is no longer ${def(d.first).name}.`, { actor: c }); return; }
+      if (battle.addEffect(c, d.then, { source: src, data: d.thenSaveEnds ? { saveEnds: { ability: d.ability, dc: d.dc } } : {} })) battle.log(`${c.name} is ${def(d.then).name}!`, { actor: src });
+    }
+  };
+
+  Arena.Effects = { catalog, def, add, firstFailure };
 })();

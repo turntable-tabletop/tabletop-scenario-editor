@@ -607,8 +607,8 @@
       text: "Incapacitated with Speed 0 until the end of its next turn (Haste ended)."
     },
     slowSpell: {
-      name: "Slowed (spell)", tone: "bad", acBonus: -2, noReactions: true, speedPenalty: c => Math.floor(c.baseSpeed / 2),
-      text: "Speed halved, −2 AC and Dexterity saves, no reactions.",
+      name: "Slowed (spell)", tone: "bad", acBonus: -2, noReactions: true, actionOrBonus: true, oneAttack: true, speedPenalty: c => Math.floor(c.baseSpeed / 2),
+      text: "Speed halved, −2 AC and Dexterity saves, no reactions. On its turn, either an action or a Bonus Action, not both, and only one attack with the Attack action.",
       saveMods(ctx) { if (ctx.ability === "dex") ctx.flatBonus.push({ value: -2, label: "Slow" }); }
     },
     mesmerized: {
@@ -1258,7 +1258,7 @@
       name: "Slow", level: 3, ability: "wis", concentration: true,
       area: { shape: "square", size: 40, range: 120 },
       condition: { key: "slowSpell", saveEnds: true }, conditionValue: 8,
-      text: "Concentration. Creatures of your choice in a 40-foot cube make a Wisdom save or are slowed: half Speed, −2 AC and Dex saves, no reactions."
+      text: "Concentration. Creatures of your choice in a 40-foot cube make a Wisdom save or are slowed: half Speed, −2 AC and Dex saves, no reactions, an action or a Bonus Action (not both) and only one attack with the Attack action."
     }),
     buffSpell({
       name: "Haste", level: 3, range: 30, effect: "hasted", concentration: true, value: 10,

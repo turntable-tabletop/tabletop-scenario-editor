@@ -25,7 +25,7 @@
   const spellsOf = (battle, c) => {
     if (R().effectDefs(c).some(x => x.def.blocksSpells)) return [];
     return battle.actionsOf(c).filter(a => a.tags?.includes("spell") && a.cost === "action" && a.target?.type === "creature" &&
-      a.target.who !== "self" && a.target.who !== "ally" && !(a.target.count > 1) && !(battle.needsVoice(a) && battle.silenced(c)) &&
+      a.target.who !== "self" && a.target.who !== "ally" && !(a.target.count > 1) && !(battle.needsVoice(a) && battle.voiceless(c)) &&
       (!(a.level > 0) || a.slotless || R().lowestSlot(c, a.level) || (a.freeResource && c.resources[a.freeResource]?.left >= (a.freeCost ?? 1))));
   };
 

@@ -89,7 +89,7 @@
       cost: section === "bonus" ? "bonus" : "attack",
       extraDamage: extra.map(x => ({ expr: x.dice, type: x.type, label: x.type, when: x.when, feet: x.feet })),
       altDamage: alts.length ? alts.map(x => ({ expr: x.dice, type: x.type, when: x.when, feet: x.feet })) : undefined,
-      text: [alts.length ? alts.map(x => `or ${x.dice} ${x.type}${whenText(x)}`).join(", ") : "", extra.length ? `plus ${extra.map(x => `${x.dice} ${x.type}${whenText(x)}`).join(" and ")}` : "", (e.conditions || []).map(c => c.random ? `a random condition (${c.random.map(cap).join(", ")})` : cap(c.key)).join(", "), e.hitSave ? `${R().ABILITY_NAMES[e.hitSave.ability]} save DC ${e.hitSave.dc} or ${e.hitSave.conditions.map(c => cap(c.key)).join(", ")}` : "", e.drain ? `drains Hit Point maximum (${e.drain})` : "", e.riderNotSimulated ? "(extra effects not simulated)" : ""].filter(Boolean).join(" · ")
+      text: [alts.length ? alts.map(x => `or ${x.dice} ${x.type}${whenText(x)}`).join(", ") : "", extra.length ? `plus ${extra.map(x => `${x.dice} ${x.type}${whenText(x)}`).join(" and ")}` : "", (e.conditions || []).map(c => c.random ? `a random condition (${c.random.map(cap).join(", ")})` : cap(c.key)).join(", "), e.hitSave ? `${R().ABILITY_NAMES[e.hitSave.ability]} save DC ${e.hitSave.dc} or ${e.hitSave.staged ? `${cap(e.hitSave.staged.first)}, then ${cap(e.hitSave.staged.then)} if it fails again` : e.hitSave.conditions.map(c => cap(c.key)).join(", ")}` : "", e.drain ? `drains Hit Point maximum (${e.drain})` : "", e.riderNotSimulated ? "(extra effects not simulated)" : ""].filter(Boolean).join(" · ")
     };
     if (e.conditions?.length) o.onHit = async (battle, src, target) => applyConditions(battle, src, target, e.conditions, e.conditions[0].escape);
 
@@ -118,8 +118,10 @@
       const h = e.hitSave;
       if (e.conditions?.length) await applyConditions(battle, src, target, e.conditions, e.conditions[0].escape);
       if (h.exceptType && new RegExp(h.exceptType, "i").test(`${target.template.type || ""} ${target.template.species || ""}`)) return;
-      const save = await battle.savingThrow(target, h.ability, h.dc, { label: e.name, against: h.conditions?.[0]?.key, by: src });
-      if (!save.success) await applyConditions(battle, src, target, h.conditions, h.dc, h.ability);
+      const save = await battle.savingThrow(target, h.ability, h.dc, { label: e.name, against: h.staged?.first || h.conditions?.[0]?.key, by: src });
+      if (save.success || target.dead) return;
+      if (h.staged) Arena.Effects.firstFailure(battle, src, target, { ...h.staged, ability: h.ability, dc: h.dc, label: e.name });
+      else await applyConditions(battle, src, target, h.conditions, h.dc, h.ability);
     };
     return W(o);
   }
@@ -146,6 +148,10 @@
     });
 
     action.casting = () => ({ ability: e.ability, mod: 0, attack: 0, dc: e.dc });
+    if (e.staged) {
+      action.onFail = async (battle, src, target) => Arena.Effects.firstFailure(battle, src, target, { ...e.staged, ability: e.ability, dc: e.dc, label: e.name });
+      action.text += `: ${cap(e.staged.first)}, then ${cap(e.staged.then)} if it fails again at the end of its next turn`;
+    }
     return action;
   }
 
@@ -232,11 +238,26 @@
     return { kind: "save", ability: m[1].slice(0, 3).toLowerCase(), dc: Number(m[2]), target: { kind: "emanation", radius: Number(m[3]) }, damage: dmg, conditions: [], half: /Success: Half damage/.test(text) };
   }
 
+  function stagedFrom(text = "") {
+    const m = text.match(/First Failure: The target has the (\w+) condition[\s\S]*?Second Failure: The target has the (\w+) condition/);
+    if (!m || !Arena.Effects.catalog[m[1].toLowerCase()] || !Arena.Effects.catalog[m[2].toLowerCase()]) return null;
+    const sv = text.match(/(Strength|Dexterity|Constitution|Intelligence|Wisdom|Charisma) Saving Throw: DC (\d+)/);
+    return {
+      first: m[1].toLowerCase(), then: m[2].toLowerCase(),
+      thenSaveEnds: /Second Failure:[\s\S]*?repeats the save at the end of each of its turns/.test(text),
+      ability: sv ? sv[1].slice(0, 3).toLowerCase() : undefined, dc: sv ? Number(sv[2]) : undefined
+    };
+  }
+
   function build(d) {
     const notSim = new Set();
 
     for (const sec of ["actions", "bonus", "legendary"]) for (const e of d[sec] || []) {
       if (e.kind === "other" && e.ability && e.dc && /gains 1 Exhaustion level/i.test(e.text || "")) { e.kind = "save"; e.conditions = [{ key: "exhaustion" }]; }
+
+      const st = stagedFrom(e.text);
+      if (st && e.kind === "save") { e.staged = st; e.conditions = []; }
+      else if (st && e.kind === "attack" && st.dc) { e.hitSave = { ability: st.ability, dc: st.dc, conditions: [], staged: st }; e.conditions = []; }
     }
     const s = d.speeds || {};
     const typeWord = (d.type.split(" ")[1] || "").toLowerCase();

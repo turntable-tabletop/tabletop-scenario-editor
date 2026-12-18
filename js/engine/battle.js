@@ -339,6 +339,8 @@
 
     silenced(c) { return this.zones.some(z => z.silence && this.inZone(z, c)) || R().effectDefs(c).some(x => x.def.mute); }
 
+    voiceless(c) { return this.silenced(c) || this.zones.some(z => z.noVerbal && this.inZone(z, c)); }
+
     needsVoice(action, sel = {}) {
       if (!action.tags?.includes("spell") || action.castWith?.noComponents || sel.metamagic?.includes("subtle")) return false;
       const meta = Arena.SpellMeta?.[action.id];
@@ -357,7 +359,23 @@
     inAntimagic(c) { return this.zones.some(z => z.antimagic && this.inZone(z, c)); }
 
     sealed(c) { return !!c?.effects && R().effectDefs(c).some(({ def }) => def.sealed); }
-    removeZone(zone) { this.zones = this.zones.filter(z => z !== zone); this.changed(); }
+    removeZone(zone) { this.zones = this.zones.filter(z => z !== zone); this.zoneGone(zone); this.changed(); }
+
+    zoneGone(zone) {
+      for (const o of this.combatants) for (const e of o.effects.filter(e => e.data?.zoneOf === zone.id)) this.removeEffect(o, e);
+    }
+
+    leftZones(c) {
+      for (const e of c.effects.filter(e => e.data?.zoneOf != null)) {
+        const z = this.zones.find(z => z.id === e.data.zoneOf);
+        if (!z || !this.inZone(z, c)) this.removeEffect(c, e);
+      }
+    }
+
+    later(fn) { (this._later ||= []).push(fn); }
+    async flushLater() {
+      while (this._later?.length) await this._later.shift()();
+    }
     zoneCenter(z) {
       if (z.follow) { const o = this.byId(z.ownerId); return o ? { x: o.x, y: o.y, z: o.z, size: o.size } : null; }
       return { x: z.x, y: z.y, z: z.z || 0, size: 1 };
@@ -690,6 +708,7 @@
     }
 
     async startTurn(c) {
+      await this.flushLater();
       c.reactionAvailable = true;
       c._actedRound = this.round;
       c.turn = {
@@ -738,6 +757,7 @@
     }
 
     async endTurn(c) {
+      await this.flushLater();
 
       for (const e of [...c.effects]) {
         const se = e.data?.saveEnds;
@@ -762,13 +782,15 @@
 
     expireEffects(id, at) {
       for (const o of this.combatants) {
-        const before = o.effects.length;
+        const before = o.effects.length, expired = [];
         o.effects = o.effects.filter(e => {
           if (!e.ends || e.ends.id !== id || e.ends.at !== at) return true;
           if (e.ends.skip > 0) { e.ends.skip--; return true; }
           Arena.Effects.def(e.key).onRemove?.(this, o, e);
+          expired.push(e);
           return false;
         });
+        for (const e of expired) this.endLinked(o, e);
         if (o.effects.length !== before) this.changed();
       }
     }
@@ -808,7 +830,7 @@
       if (t.surgeActions && action.tags?.includes("spell") && this.costOf(actor, action, opts) === "action" && t.magicActionUsed && t.actionsLeft <= t.surgeActions) return "Action Surge's extra action can't be a Magic action";
       if (action.tags?.includes("spell") && R().effectDefs(actor).some(x => x.def.blocksSpells === true || (x.def.blocksSpells === "leveled" && action.level > 0))) return action.level > 0 && !R().effectDefs(actor).some(x => x.def.blocksSpells === true) ? "Only cantrips right now" : "Can't cast spells right now";
       if ((action.tags?.includes("attack") || action.weapon) && R().effectDefs(actor).some(x => x.def.noAttacks)) return "Can't attack right now";
-      if (this.needsVoice(action, opts) && this.silenced(actor)) return R().effectDefs(actor).some(x => x.def.mute) ? "Can't speak right now" : "Can't speak in the Silence";
+      if (this.needsVoice(action, opts) && this.voiceless(actor)) return R().effectDefs(actor).some(x => x.def.mute) ? "Can't speak right now" : this.silenced(actor) ? "Can't speak in the Silence" : "Your voice can't be heard here";
       if (action.tags?.includes("spell") && this.inAntimagic(actor)) return "No spells inside the Antimagic Field";
       if (actor.companionOf && !t.commanded && !["dodge", "dash", "disengage", "stand"].includes(action.id) && !action.companionFree) return "Needs a command from its owner";
 
@@ -823,13 +845,17 @@
       if (only.length && this.costOf(actor, action, opts) !== "free" && !only.every(x => x.def.onlyActions.includes(action.id))) return "Can't do that in this form";
       switch (this.costOf(actor, action, opts)) {
 
-        case "action": if (t.actionsLeft < 1 && !(action.tags?.includes("spell") && !opts.metamagicAsked && (Arena.Metamagic?.canQuicken?.(this, actor, action) || Arena.MindCrystal?.canQuicken(this, actor, action)))) return "No action left"; break;
+        case "action": if (t.tookBonus && R().effectDefs(actor).some(x => x.def.actionOrBonus)) return "Took a Bonus Action: no action this turn";
+          if (t.actionsLeft < 1 && !(action.tags?.includes("spell") && !opts.metamagicAsked && (Arena.Metamagic?.canQuicken?.(this, actor, action) || Arena.MindCrystal?.canQuicken(this, actor, action)))) return "No action left"; break;
         case "bonus":
           if (t.bonusLeft < 1) return "No bonus action left";
           if (R().effectDefs(actor).some(x => x.def.noBonusActions)) return "Can't take Bonus Actions right now";
+
+          if (t.tookAction && R().effectDefs(actor).some(x => x.def.actionOrBonus)) return "Took an action: no Bonus Action this turn";
           break;
         case "attack":
           if (t.attacksLeft < 1 && t.actionsLeft < 1) return "No attacks left";
+          if (t.attacksLeft < 1 && t.tookBonus && R().effectDefs(actor).some(x => x.def.actionOrBonus)) return "Took a Bonus Action: no action this turn";
 
           if (t.attacksLeft > 0 && t.attacksLeft - (t.pactOnlyLeft || 0) < 1 && !(action.weapon?.pact || action.pact)) return "Only your pact weapon (Thirsting Blade)";
           break;
@@ -885,17 +911,19 @@
         t.lastRun = { feet: t.runUp || 0, path: (t.visited || []).slice(t.runFrom || 0) };
         if (action.id !== "long-jump") { t.runUp = 0; t.runFrom = Math.max(0, (t.visited?.length || 1) - 1); }
 
-        if (cost === "action") t.actionsLeft--;
-        if (cost === "bonus") t.bonusLeft--;
+        if (cost === "action") { t.actionsLeft--; t.tookAction = true; }
+        if (cost === "bonus") { t.bonusLeft--; t.tookBonus = true; }
         if (cost === "attack" && action.tags?.includes("spell")) t.used.cantripAttack = true;
         if (cost === "attack") {
           if (t.attacksLeft > 0) { t.attacksLeft--; if (t.pactOnlyLeft > 0 && (action.weapon?.pact || action.pact)) t.pactOnlyLeft--; }
           else {
-            t.actionsLeft--; t.loadingFired = false; t.attackActionUsed = true;
+            t.actionsLeft--; t.loadingFired = false; t.attackActionUsed = true; t.tookAction = true;
 
             const pact = (action.weapon?.pact || action.pact) ? (actor.template?.pactAttacks || 0) : 0;
             t.attacksLeft = Math.max(actor.attacksPerAction - 1, pact - 1);
             t.pactOnlyLeft = t.attacksLeft - (actor.attacksPerAction - 1);
+
+            if (R().effectDefs(actor).some(x => x.def.oneAttack)) { t.attacksLeft = 0; t.pactOnlyLeft = 0; }
             t.attackTotal = t.attacksLeft + 1;
           }
         }
@@ -973,6 +1001,7 @@
           await this.offerNearby("disengaged", { creature: actor }, [actor]);
         await Arena.Objects?.resolveCollapses?.(this);
         await this.resolveFalls();
+        await this.flushLater();
       } catch (err) {
         if (!(err instanceof BackOut)) throw err;
 
@@ -1194,6 +1223,7 @@
       Arena.Hiding.checkPlainView(this);
       await Arena.Ready?.afterMove(this, c);
       this.checkGrapples();
+      this.leftZones(c);
       if (!R().isActive(c)) return;
 
       for (const { owner, effect } of R().hookSources(c)) if (owner.onMoved) await owner.onMoved(this, c, effect);
@@ -1201,6 +1231,8 @@
         if (!R().isActive(o)) continue;
         for (const f of o.features) if (f.allyMoved) await f.allyMoved(this, c, o);
       }
+
+      for (const o of this.combatants) for (const f of o.features) if (f.anyoneMoved) await f.anyoneMoved(this, c, o);
     }
 
     async pickSquare(c, prompt) {
@@ -1462,7 +1494,7 @@
       const able = a => a.noReactionCost ? R().isActive(c) && !R().isIncapacitated(c) : R().canReact(c);
       for (const action of this.actionsOf(c).filter(a => a.trigger === trigger || (Array.isArray(a.trigger) && a.trigger.includes(trigger)))) {
         if (!able(action) || !this.canAffordReaction(c, action)) continue;
-        if (this.needsVoice(action) && this.silenced(c)) continue;
+        if (this.needsVoice(action) && this.voiceless(c)) continue;
         if (action.relevant && !action.relevant(this, c, info)) continue;
 
         const choice = action.automatic ? "yes" : await this.ask(c, {
@@ -1992,6 +2024,7 @@
         for (const f of target.features) if (f.afterDamagedBy) await f.afterDamagedBy(this, target, opts.attacker, dealtByType);
       }
       if (dealt > 0 && opts.attacker && R().isActive(target)) await this.offerReactions("afterDamaged", target, { ...info, dealt });
+      await this.flushLater();
       return dealt;
     }
 
@@ -2406,7 +2439,13 @@
       const gone = owner.effects.filter(e => (typeof keyOrEffect === "string" ? e.key === keyOrEffect : e === keyOrEffect));
       owner.effects = owner.effects.filter(e => !gone.includes(e));
       for (const e of gone) Arena.Effects.def(e.key).onRemove?.(this, owner, e);
+      for (const e of gone) this.endLinked(owner, e);
       this.changed();
+    }
+
+    endLinked(owner, gone) {
+      const linked = owner.effects.filter(x => x.data?.whileEffect === gone.key && x.sourceId === gone.sourceId && !owner.effects.some(y => y !== x && y.key === gone.key && y.sourceId === gone.sourceId));
+      for (const x of linked) this.removeEffect(owner, x);
     }
 
     startConcentration(caster, name, links) {
@@ -2420,7 +2459,9 @@
       if (!conc || conc.ending) return;
       conc.ending = true;
       for (const { target, effect } of conc.links) this.removeEffect(target, effect);
-      this.zones = this.zones.filter(z => !(z.concentration && z.ownerId === caster.id));
+      const gone = this.zones.filter(z => z.concentration && z.ownerId === caster.id);
+      this.zones = this.zones.filter(z => !gone.includes(z));
+      for (const z of gone) this.zoneGone(z);
       caster.concentration = null;
       this.log(`${caster.name} stops concentrating on ${conc.name}${why ? ` (${why})` : ""}.`, { actor: caster });
       this.changed();

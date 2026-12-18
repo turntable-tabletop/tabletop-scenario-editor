@@ -346,11 +346,16 @@
       name: "Dominate Monster", level: 8, filter: () => true,
       text: "Concentration. A creature within 60 ft makes a Wisdom save (with Advantage, since you're fighting it) or is Charmed and fights on your side. Each time it takes damage it repeats the save, ending the spell on a success."
     }),
-    saveSpell({
-      name: "Confusion", level: 4, ability: "wis", concentration: true, area: { shape: "sphere", radius: 10, range: 90 },
-      condition: { key: "confused", saveEnds: true }, conditionValue: 9,
-      text: "Concentration. Each creature in a 10-foot radius within 90 ft makes a Wisdom save or is confused: no reactions, and each turn a d10 decides — 1 wander off, 2–6 do nothing, 7–8 attack a random creature in reach, 9–10 act normally. It can't take Bonus Actions either. It repeats the save at the end of each turn. (The bigger radius at higher levels isn't simulated.)"
-    }),
+    (() => {
+      const spell = saveSpell({
+        name: "Confusion", level: 4, ability: "wis", concentration: true, area: { shape: "sphere", radius: 10, range: 90 },
+        condition: { key: "confused", saveEnds: true }, conditionValue: 9,
+        text: "Concentration. Each creature in a 10-foot radius within 90 ft makes a Wisdom save or is confused: no reactions, and each turn a d10 decides — 1 wander off, 2–6 do nothing, 7–8 attack a random creature in reach, 9–10 act normally. It can't take Bonus Actions either. It repeats the save at the end of each turn. The radius grows by 5 feet per slot level above 4th (the map preview shows the 10-foot one)."
+      });
+
+      spell.affected = (battle, actor, sel, from) => areaMethods({ shape: "sphere", radius: 10 + 5 * Math.max(0, (sel.slotLevel || 4) - 4), range: 90 }).affected(battle, actor, sel, from);
+      return spell;
+    })(),
     saveSpell({
       name: "Suggestion", level: 2, range: 30, ability: "wis", concentration: true,
       condition: { key: "suggested" }, conditionValue: 12,

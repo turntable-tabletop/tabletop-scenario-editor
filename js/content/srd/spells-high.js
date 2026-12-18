@@ -11,7 +11,158 @@
   const { makeZoneSpell, zoneEstimate, isHumanoid } = Arena.Spells.helpers;
   const ORD = Arena.Spells.ORD;
 
+  function sunbeam() {
+    const o = {
+      name: "Sunbeam", level: 6, ability: "con", damage: "6d8", type: "radiant", half: true, concentration: true,
+      area: { shape: "line", size: 60 },
+      condition: { key: "blinded", ends: "startOfNextTurn" }, conditionValue: 5,
+      text: "Concentration, 1 minute. A 60-foot line of sunlight. Constitution save: 6d8 Radiant and Blinded until the start of your next turn on a failure, half damage on a success. Until the spell ends, a Magic action makes a new line."
+    };
+    const spell = saveSpell(o);
+    const beam = saveSpell({ ...o, id: "sunbeam-line", name: "Sunbeam: New Line", level: 0, isSpell: false, concentration: false, cost: "action", text: "Magic action: another 60-foot line of sunlight (Constitution save: 6d8 Radiant and Blinded until the start of your next turn, half damage on a success)." });
+    beam.casting = a => spell.casting(a);
+    const run = spell.run;
+    spell.run = async function (battle, actor, sel) {
+      await run.call(this, battle, actor, sel);
+      if (actor.concentration?.name !== "Sunbeam") return;
+      const e = battle.addEffect(actor, "sunbeamActive", { source: actor, data: { beam } });
+      if (e) actor.concentration.links.push({ target: actor, effect: e });
+    };
+    return spell;
+  }
+
+  async function dbfExplode(b, caster, e) {
+    const { point, dc, dice, spell } = e.data;
+    const area = areaMethods({ shape: "sphere", radius: 20, range: 9999 });
+    const targets = area.affected(b, caster, { point });
+    const roll = D().roll(`${dice}d6`);
+    b.log(`The bead of fire explodes (${dice}d6)!`, { actor: caster });
+    for (const t of targets) {
+      if (t.dead) continue;
+      const save = await b.savingThrow(t, "dex", dc, { label: "Delayed Blast Fireball", by: caster, source: spell, origin: { x: point.x, y: point.y, z: point.z || 0, point: true } });
+      const amount = b.saveDamage(t, roll.total, save.success, true, "dex");
+      if (amount > 0) await b.damage(t, { fire: amount }, { attacker: caster, source: spell, detail: roll.text + (amount < roll.total ? " → reduced by save" : "") });
+    }
+  }
+  function delayedBlastFireball() {
+    const area = { shape: "sphere", radius: 20, range: 150 };
+    return {
+      ...base({ name: "Delayed Blast Fireball", level: 7, concentration: true, text: "Concentration, 1 minute. A glowing bead of fire hangs at a point within 150 ft. When the spell ends (you stop concentrating, or your Concentration is broken), it explodes in a 20-foot radius: Dexterity save, 12d6 Fire, half on a success. The damage grows by 1d6 each time your turn ends before then. +1d6 per slot level above 7th. (A creature touching the bead isn't simulated.)" }),
+      ...areaMethods(area),
+      tags: ["spell", "concentration", "zone"],
+      summary(actor) { return `DC ${this.casting(actor).dc} DEX · 12d6 fire when it ends, +1d6 a turn`; },
+      async run(battle, actor, sel) {
+        const slot = sel.slotLevel || 7, dc = this.casting(actor).dc;
+        battle.startConcentration(actor, "Delayed Blast Fireball", []);
+        battle.log(`${actor.name} casts Delayed Blast Fireball: a bead of fire hangs in the air.`, { actor });
+        const z = battle.addZone({ owner: actor, x: sel.point.x, y: sel.point.y, z: sel.point.z || 0, radius: 20, name: "Delayed Blast Fireball (bead)", concentration: true, enter: false, endTurn: false });
+        const e = battle.addEffect(actor, "dbfBead", { source: actor, data: { dice: 12 + slot - 7, dc, zoneId: z.id, point: { x: sel.point.x, y: sel.point.y, z: sel.point.z || 0 }, spell: this } });
+        if (e) actor.concentration.links.push({ target: actor, effect: e });
+      },
+      estimate(battle, actor, sel) {
+        if (actor.concentration) return 0;
+        return this.affected(battle, actor, sel).reduce((s2, t) => s2 + (battle.hostile(actor, t) ? 40 : -60), 0);
+      }
+    };
+  }
+
+  const PRISM = ["fire", "acid", "lightning", "poison", "cold"];
+  const PRISM_NAMES = ["Red", "Orange", "Yellow", "Green", "Blue", "Indigo", "Violet"];
+  function prismaticSpray() {
+    return {
+      ...base({ name: "Prismatic Spray", level: 7, text: "A 60-foot cone of rainbow rays. Each creature makes a Dexterity save, and a d8 picks the ray that strikes it: 1–5 Red (fire), Orange (acid), Yellow (lightning), Green (poison) or Blue (cold), 12d6 damage, half on a success; 6 Indigo: on a failure Restrained, then a Constitution save at the end of each of its turns, three successes end it and three failures turn it to stone; 7 Violet: on a failure Blinded, then a Wisdom save at the start of your next turn, a success ends it and a failure sends it to another plane (out of the fight); 8 two rays (rolling again, ignoring 8s)." }),
+      ...areaMethods({ shape: "cone", size: 60 }),
+      tags: ["spell", "save"],
+      summary(actor) { return `DC ${this.casting(actor).dc} DEX · a random ray each (12d6, Restrained, Blinded)`; },
+      async run(battle, actor, sel) {
+        const dc = this.casting(actor).dc, targets = this.affected(battle, actor, sel), origin = this.saveOrigin(battle, actor, sel);
+        battle.log(`${actor.name} casts Prismatic Spray, catching ${targets.length} creature${targets.length === 1 ? "" : "s"}.`, { actor });
+        const rolls = {};
+        for (const t of targets) {
+          if (t.dead) continue;
+          let rays = [D().die(8)];
+          if (rays[0] === 8) { rays = []; while (rays.length < 2) { const d = D().die(8); if (d !== 8) rays.push(d); } }
+          battle.log(`${t.name} is struck by the ${rays.map(r => PRISM_NAMES[r - 1]).join(" and ")} ray${rays.length > 1 ? "s" : ""}.`, { actor });
+          const save = await battle.savingThrow(t, "dex", dc, { label: "Prismatic Spray", by: actor, source: this, origin });
+          for (const r of rays) {
+            if (t.dead) break;
+            if (r <= 5) {
+              const type = PRISM[r - 1], roll = rolls[type] ||= D().roll("12d6");
+              const amount = battle.saveDamage(t, roll.total, save.success, true, "dex");
+              if (amount > 0) await battle.damage(t, { [type]: amount }, { attacker: actor, source: this, detail: roll.text + (amount < roll.total ? " → reduced by save" : "") });
+            } else if (save.success) continue;
+            else if (r === 6) {
+              if (battle.addEffect(t, "restrained", { source: actor })) {
+                battle.addEffect(t, "prismaticIndigo", { source: actor, data: { dc, s: 0, f: 0, whileEffect: "restrained" } });
+                battle.log(`${t.name} is Restrained by the indigo light.`, { actor });
+              }
+            } else if (battle.addEffect(t, "blinded", { source: actor })) {
+              battle.addEffect(actor, "prismaticViolet", { source: t, data: { dc } });
+              battle.log(`${t.name} is Blinded by the violet light.`, { actor });
+            }
+          }
+        }
+      },
+      estimate(battle, actor, sel) {
+        return this.affected(battle, actor, sel).reduce((s2, t) => s2 + (battle.hostile(actor, t) ? 1 : -1.5) * Math.min(t.hp + 3, 30), 0);
+      }
+    };
+  }
+
   Arena.Effects.add({
+    sunbeamActive: {
+      name: "Sunbeam", tone: "good", text: "While you concentrate on Sunbeam, a Magic action makes a new line of sunlight.",
+      grantsActions: e => [e.data.beam]
+    },
+    dbfBead: {
+      name: "Delayed Blast Fireball", tone: "good", label: e => `Delayed Blast Fireball (${e.data.dice}d6)`,
+      text: "A bead of fire hangs where you put it; it explodes when your Concentration ends, 1d6 stronger for each of your turns that ends first.",
+      grantsActions: e => [{
+        id: "dbf-detonate", name: "Detonate the Bead", cost: "free", tags: ["feature"], target: { type: "none" },
+        text: "Stop concentrating: the bead explodes now.",
+        async run(b, c) { b.endConcentration(c, "detonating the bead"); await b.flushLater(); },
+
+        estimate(b, c) {
+          const area = areaMethods({ shape: "sphere", radius: 20, range: 9999 });
+          const net = area.affected(b, c, { point: e.data.point }).reduce((s2, t) => s2 + (b.hostile(c, t) ? 1 : -2), 0);
+          return net > 0 && (e.data.dice >= 14 || c.hp < c.maxHp / 3) ? net * e.data.dice * 3 : 0;
+        }
+      }],
+      onTurnEnd(b, c, e) { e.data.dice++; b.log(`The bead of fire grows (${e.data.dice}d6).`, { actor: c }); },
+      onRemove(b, c, e) { b.later(() => dbfExplode(b, c, e)); }
+    },
+    prismaticIndigo: {
+      name: "Indigo Ray", tone: "bad", label: e => `Indigo Ray (${e.data.s}✓ ${e.data.f}✗)`,
+      text: "Restrained by Prismatic Spray's indigo ray. A Constitution save at the end of each of its turns: three successes end it, three failures turn it to stone (they needn't be in a row).",
+      async onTurnEnd(b, c, e) {
+        const src = b.byId(e.sourceId);
+        const save = await b.savingThrow(c, "con", e.data.dc, { label: "Indigo Ray", against: "petrified", by: src });
+        if (save.success) e.data.s++; else e.data.f++;
+        if (e.data.s >= 3) { b.removeEffect(c, c.effects.find(x => x.key === "restrained" && x.sourceId === e.sourceId) || e); b.log(`${c.name} shakes off the indigo light.`, { actor: c }); }
+        else if (e.data.f >= 3) {
+          b.removeEffect(c, c.effects.find(x => x.key === "restrained" && x.sourceId === e.sourceId) || e);
+          if (b.addEffect(c, "petrified", { source: src })) b.log(`${c.name} turns to stone!`, { actor: src });
+        }
+      }
+    },
+
+    prismaticViolet: {
+      name: "Violet Ray", tone: "good", text: "A creature Blinded by your Prismatic Spray's violet ray makes a Wisdom save at the start of your next turn.",
+      async onTurnStart(b, c, e) {
+        b.removeEffect(c, e);
+        const t = b.byId(e.sourceId);
+        const blind = t && !t.dead && t.effects.find(x => x.key === "blinded" && x.sourceId === c.id);
+        if (!blind) return;
+        const save = await b.savingThrow(t, "wis", e.data.dc, { label: "Violet Ray", by: c });
+        b.removeEffect(t, blind);
+        if (save.success) { b.log(`${t.name} can see again.`, { actor: t }); return; }
+        if (b.addEffect(t, "planeLost", { source: c })) b.log(`${t.name} is swept away to another plane of existence!`, { actor: c });
+      }
+    },
+    planeLost: {
+      name: "On Another Plane", tone: "bad", incapacitated: true, speedZero: true, untargetable: true, outOfFight: true,
+      text: "Sent to another plane of existence (Prismatic Spray's violet ray): out of the fight."
+    },
     fireShield: {
       name: "Fire Shield", tone: "good",
       text: "Resistance to Fire or Cold; creatures that hit it in melee take 2d8 damage of the other type.",
@@ -226,12 +377,7 @@
       area: { shape: "sphere", radius: 60, range: 150 },
       text: "A 60-foot-radius sphere of negative energy within 150 ft. Constitution save: 8d8 Necrotic, half on a success."
     }),
-    saveSpell({
-      name: "Sunbeam", level: 6, ability: "con", damage: "6d8", type: "radiant", half: true, concentration: true,
-      area: { shape: "line", size: 60 },
-      condition: { key: "blinded", ends: "startOfNextTurn" }, conditionValue: 5,
-      text: "Concentration. A 60-foot line of sunlight. Constitution save: 6d8 Radiant and Blinded until your next turn on a failure, half damage on a success. (Repeating the beam isn't simulated.)"
-    }),
+    sunbeam(),
     saveSpell({
       name: "Freezing Sphere", level: 6, ability: "con", damage: "10d6", type: "cold", half: true, upcastDice: 1,
       area: { shape: "sphere", radius: 60, range: 300 },
@@ -250,16 +396,8 @@
       area: { shape: "square", size: 40, range: 150 },
       text: "Sheets of fire fill an area within 150 ft (simplified to a 40-foot square). Dexterity save: 7d10 Fire, half on a success."
     }),
-    saveSpell({
-      name: "Delayed Blast Fireball", level: 7, ability: "dex", damage: "12d6", type: "fire", half: true, upcastDice: 1,
-      area: { shape: "sphere", radius: 20, range: 150 },
-      text: "A bead of fire within 150 ft explodes in a 20-foot radius (detonating at once; growing it isn't simulated). Dexterity save: 12d6 Fire, half on a success."
-    }),
-    saveSpell({
-      name: "Prismatic Spray", level: 7, ability: "dex", damage: "12d6", type: "fire", half: true,
-      area: { shape: "cone", size: 60 },
-      text: "A 60-foot cone of rainbow rays. Dexterity save: 12d6 damage (simplified to Fire), half on a success. The other colours' effects aren't simulated."
-    }),
+    delayedBlastFireball(),
+    prismaticSpray(),
 
     saveSpell({
       name: "Sunburst", level: 8, ability: "con", damage: "12d6", type: "radiant", half: true,
