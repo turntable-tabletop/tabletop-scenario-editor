@@ -653,7 +653,7 @@
 
           if (!HEX && dx && dy && (!enterable(cur.x + dx, cur.y, nz) || !enterable(cur.x, cur.y + dy, nz))) continue;
           const base = dz ? FEET_PER_SQUARE : lev ? (lev.climb ? (nz === 0 ? stepCost(nx, ny, nz) : FEET_PER_SQUARE) : 2 * FEET_PER_SQUARE) : stepCost(nx, ny, nz);
-          const nc = cur.c + base + extraCost({ x: nx, y: ny, z: nz }, base) + doorCost(nx, ny);
+          const nc = cur.c + base + extraCost({ x: nx, y: ny, z: nz }, base, cur) + doorCost(nx, ny);
 
           const inAir = nz > (raised ? groundOf(nx, ny) : 0) || cur.z > curGround;
           if (nc > (inAir ? maxAirCost : inWater(nx, ny, nz) ? waterBudget : maxCost)) continue;

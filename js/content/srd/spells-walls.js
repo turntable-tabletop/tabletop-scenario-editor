@@ -189,8 +189,28 @@
       }
     },
     resilientSphere: {
-      name: "Resilient Sphere", tone: "bad", speedZero: true, sealed: true,
-      text: "Sealed in a sphere of force: nothing (attacks, damage) gets in or out, and it can't move. A Strength check can't break it; Disintegrate would."
+      name: "Resilient Sphere", tone: "bad", sealed: true,
+
+      speedZero: c => !c._rollingSphere,
+      text: "Sealed in a sphere of force: nothing (attacks, damage) gets in or out. It can't move, but an action pushes against the walls to roll the sphere up to half its Speed. A Strength check can't break it; Disintegrate would.",
+      grantsActions: (e, c) => [{
+        id: "roll-sphere", name: "Roll the Sphere", cost: "action", tags: ["feature"], target: { type: "none" },
+        text: "Push against the sphere's walls: roll it up to half your Speed.",
+        usable(battle, actor) {
+          actor._rollingSphere = true;
+          const feet = Math.floor(R().speed(actor) / 2 / 5) * 5;
+          actor._rollingSphere = false;
+          return feet >= 5 ? true : "Too slow to roll it";
+        },
+        async run(battle, actor) {
+          actor._rollingSphere = true;
+          try {
+            const feet = Math.floor(R().speed(actor) / 2 / 5) * 5;
+            await battle.reactionMove(actor, feet, { title: "Roll the Sphere", text: `Roll the sphere up to ${feet} ft.` });
+          } finally { actor._rollingSphere = false; }
+        },
+        estimate: () => 0
+      }]
     },
     gustingWind: {
       name: "Gust of Wind", tone: "good",
@@ -207,10 +227,28 @@
 
   async function gust(battle, actor, area, sel, dc) {
     battle.log(`A gust of wind roars away from ${actor.name}.`, { actor });
-    for (const t of area.affected(battle, actor, sel)) {
+    const targets = area.affected(battle, actor, sel);
+    gustZone(battle, actor, area, sel, dc);
+    for (const t of targets) {
       const s = await battle.savingThrow(t, "str", dc, { label: "Gust of Wind", by: actor });
       if (!s.success) await battle.push(actor, t, 15);
     }
+  }
+
+  function gustZone(battle, actor, area, sel, dc) {
+    for (const z of battle.zones.filter(z => z.gustOf === actor.id)) battle.removeZone(z);
+    const off = { dx: sel.point.x - actor.x, dy: sel.point.y - actor.y };
+    battle.addZone({
+      owner: actor, name: "Gust of Wind", gustOf: actor.id, cells: area.areaCells(battle, actor, sel.point), off,
+      concentration: true, affectsAll: true, enter: false, startTurn: false, endTurn: true, towardOwner: true,
+      async onHit(b, c, z) {
+        const o = b.byId(z.ownerId);
+        if (!o || c === o) return;
+        const s = await b.savingThrow(c, "str", dc, { label: "Gust of Wind", by: o });
+        if (!s.success) await b.push(o, c, 15);
+      },
+      retrace(b, z, o) { z.cells = area.areaCells(b, o, { x: o.x + z.off.dx, y: o.y + z.off.dy }); b.changed(); }
+    });
   }
 
   function areaWall(o) {
@@ -230,7 +268,7 @@
         battle.addZone({
           owner: actor, name: o.name, cells, concentration: true, affectsAll: true, enter: o.enter !== false, endTurn: true,
           damage: o.zoneDamage === false ? undefined : dmg, type: o.type, save: o.zoneSave ? { ability: o.ability, dc } : null, half: !!o.zoneSave,
-          obscures: o.opaque ? "heavy" : undefined, slows: o.slows, blocksMissiles: o.blocksMissiles
+          obscures: o.opaque ? "heavy" : undefined, slows: o.slows, blocksMissiles: o.blocksMissiles, cover: o.cover, blocksPassing: o.blocksPassing
         });
 
         if (o.sides) battle.addZone({ owner: actor, name: `${o.name} (heat)`, cells: hotSide(battle, actor, this, sel, cells), concentration: true, affectsAll: true, enter: false, endTurn: true, damage: dmg, type: o.type });
@@ -295,16 +333,18 @@
       text: "Concentration. A wall of tangled brush up to 60 ft long, 10 ft high and 5 ft thick, or a circle 20 ft across, appears within 120 ft; it blocks sight. Creatures in its area make a Dexterity save, taking 7d8 Piercing damage (half on a success). Moving through it costs 4 feet for every foot, and a creature that enters it for the first time on a turn or ends its turn there makes a Dexterity save, taking 7d8 Slashing damage (half on a success). +1d8 per slot level above 6 (both damages)."
     }),
     areaWall({
-      name: "Blade Barrier", level: 6, auto: 20, range: 90, ability: "dex", dice: 6, die: 10, type: "force", slows: true, zoneSave: true,
+      name: "Blade Barrier", level: 6, auto: 20, range: 90, ability: "dex", dice: 6, die: 10, type: "force", slows: true, zoneSave: true, cover: 5,
       shapes: [STRAIGHT(20), RING(60)],
       summary: "a wall of whirling blades, 6d10 Force",
-      text: "Concentration. A straight wall of whirling blades up to 100 ft long, 20 ft high and 5 ft thick, or a ring up to 60 ft across, appears within 90 ft. It is Difficult Terrain. Each creature in its space when it appears makes a Dexterity save, taking 6d10 Force damage (half on a success), and so does a creature that enters it or ends its turn there, at most once per turn. (The Three-Quarters Cover it gives isn't simulated.)"
+      text: "Concentration. A straight wall of whirling blades up to 100 ft long, 20 ft high and 5 ft thick, or a ring up to 60 ft across, appears within 90 ft. It gives Three-Quarters Cover to what's behind it, and it is Difficult Terrain. Each creature in its space when it appears makes a Dexterity save, taking 6d10 Force damage (half on a success), and so does a creature that enters it or ends its turn there, at most once per turn."
     }),
     areaWall({
       name: "Wind Wall", level: 3, auto: 10, range: 120, ability: "str", dice: 4, die: 8, type: "bludgeoning", zoneDamage: false, enter: false, blocksMissiles: true,
+
+      blocksPassing: (c, cell) => R().hasEffect(c, "gaseous") || (R().sizeRank(c) <= 1 && R().flySpeed(c) > 0 && (G().aloft({ x: cell.x, y: cell.y, z: cell.z || 0, size: c.size }) || R().walkSpeed(c) === 0)),
       shapes: [PATH(10), STRAIGHT(10)],
       summary: "a wall of wind that stops arrows, 4d8 Bludgeoning",
-      text: "Concentration. A wall of strong wind up to 50 ft long, 15 ft high and 1 ft thick rises within 120 ft, in any shape as long as it makes one continuous path along the ground. Creatures in its area make a Strength save, taking 4d8 Bludgeoning damage (half on a success). Arrows, bolts and other ordinary missiles shot through it are blown away. (Fog and small flying creatures being held back aren't simulated.)",
+      text: "Concentration. A wall of strong wind up to 50 ft long, 15 ft high and 1 ft thick rises within 120 ft, in any shape as long as it makes one continuous path along the ground. Creatures in its area make a Strength save, taking 4d8 Bludgeoning damage (half on a success). Arrows, bolts and other ordinary missiles shot through it are blown away. Small or smaller flying creatures and creatures in Gaseous Form can't pass through it. (The wind keeping fog and gases at bay isn't simulated.)",
 
       extraValue: (battle, actor) => battle.enemiesOf(actor).filter(e => R().isActive(e) && e.actions.some(a => a.weapon && (a.weapon.range || a.tags?.includes("ranged")))).length * 6
     }),
@@ -324,16 +364,17 @@
       text: "Concentration. An invisible wall of force appears within 120 ft: a dome or globe up to 10 ft in radius, or ten 10-foot panels, each touching another. Creatures in the way are pushed aside. You can see through it, but nothing passes it: no movement, no attack, no spell or area, and nothing can be targeted through it (it gives Total Cover). Teleporting to a spot you can see on the other side still works. It can't be damaged or dispelled."
     }),
     {
-      ...base({ name: "Gust of Wind", level: 2, concentration: true, text: "Concentration. A line of strong wind 60 ft long blasts from you. Each creature in it makes a Strength save or is pushed 15 ft away from you. On each of your later turns you can use a Bonus Action to send the wind in a new direction. (Moving against the wind costing double, and the wind dispersing gas, aren't simulated.)" }),
+      ...base({ name: "Gust of Wind", level: 2, concentration: true, text: "Concentration. A line of strong wind 60 ft long blasts from you (it moves with you). Each creature in it makes a Strength save or is pushed 15 ft away from you, and so does a creature that ends its turn in it. Moving closer to you inside the line costs 2 feet for every foot. On each of your later turns you can use a Bonus Action to send the wind in a new direction. (The wind dispersing gas isn't simulated.)" }),
       ...areaMethods({ shape: "line", size: 60 }),
       tags: ["spell", "concentration"],
       summary(actor) { return `DC ${this.casting(actor).dc} STR · push 15 ft`; },
       async run(battle, actor, sel) {
         battle.endConcentration(actor, "switching to Gust of Wind");
         const dc = this.casting(actor).dc;
-        await gust(battle, actor, this, sel, dc);
+        battle.startConcentration(actor, "Gust of Wind", []);
         const e = battle.addEffect(actor, "gustingWind", { source: actor, data: { dc } });
-        battle.startConcentration(actor, "Gust of Wind", [{ target: actor, effect: e }]);
+        if (e) actor.concentration.links.push({ target: actor, effect: e });
+        await gust(battle, actor, this, sel, dc);
       },
 
       estimate(battle, actor, sel, from = actor) {
@@ -343,7 +384,7 @@
       }
     },
     {
-      ...base({ name: "Resilient Sphere", level: 4, concentration: true, text: "Concentration. A creature (Large or smaller) within 30 ft is sealed in a sphere of force for 1 minute: an unwilling creature makes a Dexterity save to avoid it. Nothing can pass into or out of the sphere, so attacks and damage don't reach the creature and it can't hurt anyone outside. (Rolling the sphere along isn't simulated: the creature stays put.)" }),
+      ...base({ name: "Resilient Sphere", level: 4, concentration: true, text: "Concentration. A creature (Large or smaller) within 30 ft is sealed in a sphere of force for 1 minute: an unwilling creature makes a Dexterity save to avoid it. Nothing can pass into or out of the sphere, so attacks and damage don't reach the creature and it can't hurt anyone outside. The creature inside can take an action to roll the sphere up to half its Speed. (Others picking up and carrying the sphere isn't simulated.)" }),
       range: 30,
       target: { type: "creature", who: "any", range: 30 },
       tags: ["spell", "concentration", "control"],

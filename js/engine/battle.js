@@ -431,6 +431,26 @@
 
       const caged = this.zones.filter(z => z.blocksExit?.(c) && this.inZone(z, c));
 
+      const walled = this.zones.filter(z => z.blocksPassing && z.cells);
+
+      const limits = R().effectDefs(c).filter(x => x.def.moveLimit);
+      const limited = cell => limits.some(x => x.def.moveLimit(this, c, cell, x.effect)) || walled.some(z => this.inZone(z, c, cell) && z.blocksPassing(c, cell, this));
+
+      const winds = this.zones.filter(z => z.towardOwner && z.ownerId !== c.id);
+      const windExtra = (cell, base, from) => from && winds.some(z => {
+        const o = this.byId(z.ownerId);
+        if (!o || !this.inZone(z, c, from)) return false;
+        const d = p => this.distance(o, { x: p.x, y: p.y, z: p.z ?? 0, size: c.size });
+        return d(cell) < d(from);
+      }) ? base : 0;
+
+      const fears = R().effectDefs(c).filter(x => (x.def.conditionKey || x.effect.key) === "frightened" && x.effect.sourceId && x.effect.sourceId !== c.id)
+        .map(x => this.byId(x.effect.sourceId)).filter(o => o && !o.dead);
+      const fearStep = (cell, from) => from && fears.some(o => {
+        const d = p => this.distance(o, { x: p.x, y: p.y, z: p.z ?? 0, size: c.size, spaceSize: c.spaceSize });
+        return d(cell) < d(from);
+      }) ? 1e6 : 0;
+
       const slowExtra = cell => Math.max(0, ...slowing.filter(z => this.inZone(z, c, cell) && !(z.groundOnly && Arena.Geometry.aloft({ ...cell, size: c.size }))).map(z => z.slows === true ? 1 : z.slows - 1));
 
       const fly = R().flySpeed(c) > 0, swim = R().swimSpeed(c) > 0;
@@ -449,10 +469,10 @@
         maxCost: fly ? Math.max(ground, air) : ground,
         fly, maxAirCost: levitate ? ground : air, maxZ: this.grid.maxZ(c.size), levitate,
         maxSwimCost: swim ? maxCost ?? this.swimLeft(c) : null,
-        blocks: cell => barred.some(z => this.inZone(z, c, cell)) || caged.some(z => !this.inZone(z, c, cell)) || (!phase && others.some(o => blocker(o) && cov(o, cell))),
+        blocks: cell => barred.some(z => this.inZone(z, c, cell)) || caged.some(z => !this.inZone(z, c, cell)) || limited(cell) || (!phase && others.some(o => blocker(o) && cov(o, cell))),
         occupied: cell => others.some(o => !this.sharesSpace(c, o) && cov(o, cell)),
 
-        extraCost: (cell, base) => base * slowExtra(cell) + (others.some(o => crowds(o) && cov(o, cell)) ? base : 0) + (dragging ? base : 0),
+        extraCost: (cell, base, from) => base * slowExtra(cell) + (others.some(o => crowds(o) && cov(o, cell)) ? base : 0) + (dragging ? base : 0) + windExtra(cell, base, from) + fearStep(cell, from),
 
         ignoreDifficult: !!(c.turn?.dashFeet > 0 && c.features.some(f => f.dashIgnoresDifficult)) || c.features.some(f => f.ignoresDifficultTerrain) || R().effectDefs(c).some(x => x.def.ignoresDifficultTerrain),
 
@@ -1224,6 +1244,7 @@
       await Arena.Ready?.afterMove(this, c);
       this.checkGrapples();
       this.leftZones(c);
+      for (const z of this.zones.filter(z => z.retrace && z.ownerId === c.id)) z.retrace(this, z, c);
       if (!R().isActive(c)) return;
 
       for (const { owner, effect } of R().hookSources(c)) if (owner.onMoved) await owner.onMoved(this, c, effect);
@@ -1258,7 +1279,8 @@
         }
         return path;
       };
-      const valid = (x, y) => (x === c.x && y === c.y) ? "That's where you are" : !map.canStop(x, y) ? "Can't get there" : !o.line || straightPath(x, y) ? true : "Not in a straight line";
+
+      const valid = (x, y) => (x === c.x && y === c.y) ? "That's where you are" : !map.canStop(x, y) ? "Can't get there" : o.line && !straightPath(x, y) ? "Not in a straight line" : o.check ? o.check(x, y) : true;
       const p = await this.pickSquare(c, {
         title: o.title || "Move", text: o.text || `Move up to ${feet} ft.`, path: map,
         valid, ai: () => (o.ai ? o.ai(map, (x, y) => valid(x, y) === true) : null)
@@ -1366,7 +1388,9 @@
       if (a._insideOf || b._insideOf) return true;
 
       if ((a.mountedOn && a.mountedOn === b.id) || (b.mountedOn && b.mountedOn === a.id)) return true;
-      return !!(a.features?.some(f => f.sharesSpace) || b.features?.some(f => f.sharesSpace));
+
+      const shares = c => c.features?.some(f => f.sharesSpace) || (c.effects && R().effectDefs(c).some(x => x.def.sharesSpace));
+      return !!(shares(a) || shares(b));
     }
 
     warCasterSpells(reactor, mover) {
@@ -1589,6 +1613,14 @@
 
       if (c.bonus < 5 && this.grid.doors?.size && G().cellsOnLine(point ? { x: from.x, y: from.y, size: 1 } : from, target)
         .some(p => this.grid.isPortcullis(p.x, p.y) && !G().covers(target, p.x, p.y) && !(!point && G().covers(from, p.x, p.y)))) c = { bonus: 5, degree: "three-quarters" };
+
+      if (c.bonus < 5) {
+        const line = G().cellsOnLine(point ? { x: from.x, y: from.y, size: 1 } : from, target);
+        for (const z of this.zones) {
+          if (!z.cover || !z.cells || z.cover <= c.bonus) continue;
+          if (line.some(p => z.cells.some(k => k.x === p.x && k.y === p.y) && !G().covers(target, p.x, p.y) && !(!point && G().covers(from, p.x, p.y)))) c = { bonus: z.cover, degree: z.cover >= 5 ? "three-quarters" : "half" };
+        }
+      }
       if (!c.bonus) return none;
       return { ...c, extra: Math.max(0, c.bonus - R().grantedCover(target)) };
     }
@@ -2262,6 +2294,8 @@
         if (cov.extra) ctx.flatBonus.push({ value: cov.extra, label: cov.degree === "half" ? "Half Cover" : "Three-Quarters Cover" });
       }
       for (const { owner, effect } of R().hookSources(c)) owner.saveMods?.call(owner, ctx, effect);
+
+      for (const z of this.zones) if (z.ownerId === c.id && z.ownerSaveMods) z.ownerSaveMods(ctx, z, this);
       this.allyHooks(c, "allySaveMods", (owner, effect, ally) => owner.allySaveMods(ctx, ally, effect));
 
       for (const o of this.combatants) if (!o.dead) for (const f of o.features) f.anySaveMods?.call(f, ctx, o);

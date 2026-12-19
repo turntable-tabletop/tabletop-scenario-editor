@@ -43,12 +43,19 @@
       }
     },
     etherealPlane: {
-      name: "Ethereal", tone: "good", untargetable: true, noAttacks: true, blocksSpells: true, passThroughCreatures: true,
-      text: "In the Border Ethereal (Etherealness): it can't be seen, targeted or affected by creatures on the battlefield, and it can't affect them. It moves through creatures (not walls). Returning is free on its turn.",
-      grantsActions: (e, c) => [{
+      name: "Ethereal", tone: "good", untargetable: true, passThroughCreatures: true, noOpportunityAttacks: true,
+
+      pocket: () => "border-ethereal",
+      text: "In the Border Ethereal (Etherealness): it can't be seen, targeted or affected by creatures on the battlefield, and it can't affect them; others in the Border Ethereal it can. It moves through creatures (not walls). Returning is free on the caster's turn and brings back everyone who came along.",
+
+      grantsActions: (e, c) => e.data?.with ? [] : [{
         id: "ethereal-return", name: "Return from the Ethereal Plane", cost: "free", tags: ["spell-rider"], target: { type: "none" },
-        text: "End Etherealness and step back onto the battlefield where you are (shoved to the nearest free space if someone is there).",
-        async run(battle, actor) { battle.removeEffect(actor, e); battle.log(`${actor.name} returns from the Ethereal Plane.`, { actor }); },
+        text: "End Etherealness and step back onto the battlefield where you are (shoved to the nearest free space if someone is there), with anyone who came along.",
+        async run(battle, actor) {
+          battle.removeEffect(actor, e);
+          for (const o of battle.combatants) for (const x of o.effects.filter(x => x.key === "etherealPlane" && x.data?.with === actor.id)) battle.removeEffect(o, x);
+          battle.log(`${actor.name} returns from the Ethereal Plane.`, { actor });
+        },
         estimate: () => 0
       }],
       onRemove(battle, c) {
@@ -472,13 +479,25 @@
     }
 ,
     {
-      ...base({ name: "Etherealness", level: 7, text: "You step into the border regions of the Ethereal Plane for up to 8 hours. Creatures on the battlefield can't see, target or affect you, and you can't affect them; you move through creatures. You return (free, on your turn) where you are, shunted to the nearest free space if it's occupied (2 Force damage per foot moved). (Taking others along with a higher slot and moving through walls aren't simulated.)" }),
+      ...base({ name: "Etherealness", level: 7, text: "You step into the border regions of the Ethereal Plane for up to 8 hours. Creatures on the battlefield can't see, target or affect you, and you can't affect them (others in the Border Ethereal you can); you move through creatures. You return (free, on your turn) where you are, shunted to the nearest free space if it's occupied (2 Force damage per foot moved). With a higher slot, up to three willing creatures per slot level above 7th (you included) within 10 ft go with you, and come back when you do. (Moving through walls isn't simulated.)" }),
       tags: ["spell"],
       target: { type: "self" },
       summary: () => "Vanish to the Ethereal Plane",
-      async run(battle, actor) {
+      async run(battle, actor, sel) {
         battle.addEffect(actor, "etherealPlane", { source: actor });
         battle.log(`${actor.name} casts Etherealness and fades from sight.`, { actor });
+
+        let room = 3 * Math.max(0, (sel.slotLevel || 7) - 7) - 1;
+        while (room > 0) {
+          const near = battle.alliesOf(actor).filter(o => o !== actor && R().isActive(o) && !R().hasEffect(o, "etherealPlane") && battle.distance(actor, o) <= 10);
+          if (!near.length) break;
+          const id = await battle.ask(actor, { title: "Etherealness", text: `Take another willing creature within 10 ft along (${room} more)?`, options: [...near.map(o => ({ id: o.id, label: o.name })), { id: "none", label: "No one else", primary: true }], ai: () => "none" });
+          const o = near.find(x => x.id === id);
+          if (!o) break;
+          battle.addEffect(o, "etherealPlane", { source: actor, data: { with: actor.id } });
+          battle.log(`${o.name} fades into the Ethereal Plane too.`, { actor });
+          room--;
+        }
       },
       estimate: () => 0
     },

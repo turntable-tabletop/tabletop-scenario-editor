@@ -365,7 +365,7 @@
       }
     },
     {
-      ...base({ name: "Conjure Animals", level: 3, concentration: true, text: "Concentration. A Large pack of spectral animals appears within 60 ft. Enemies within 10 feet of it when it appears, enters or ends its turn there, or that the pack moves near, make a Dexterity save or take 3d10 Slashing damage (once per turn). You can move the pack 30 feet on each of your turns. +1d10 per slot level above 3rd. (The Advantage on Strength saves near the pack isn't simulated.)" }),
+      ...base({ name: "Conjure Animals", level: 3, concentration: true, text: "Concentration. A Large pack of spectral animals appears within 60 ft. Enemies within 10 feet of it when it appears, enters or ends its turn there, or that the pack moves near, make a Dexterity save or take 3d10 Slashing damage (once per turn). You can move the pack 30 feet on each of your turns. You have Advantage on Strength saves while within 5 feet of the (Large) pack. +1d10 per slot level above 3rd." }),
       ...areaMethods({ shape: "sphere", radius: 10, range: 60 }),
       tags: ["spell", "concentration", "zone"],
       saveAbility: "dex",
@@ -373,6 +373,9 @@
       async run(battle, actor, sel) {
         const { makeZoneSpell } = Arena.Spells.helpers;
         await makeZoneSpell(battle, actor, sel, this, { name: "Conjure Animals", radius: 10, save: "dex", damage: `${sel.slotLevel || 3}d10`, type: "slashing", half: false, move: 30, moveCost: "free" });
+
+        const z = battle.zones.find(x => x.ownerId === actor.id && x.name === "Conjure Animals");
+        if (z) z.ownerSaveMods = (ctx, zone, b) => { if (ctx.ability === "str" && b.distance(ctx.creature, { x: zone.x, y: zone.y, z: zone.z || 0, size: 2 }) <= 5) ctx.adv("near the Conjure Animals pack"); };
       },
       estimate(battle, actor, sel) { return actor.concentration ? 0 : Arena.Spells.helpers.zoneEstimate(battle, actor, this, sel, D().average(`${sel.slotLevel || 3}d10`) * 0.55, 2.5); }
     },
@@ -681,8 +684,8 @@
         text: "Bonus Action: turn solid again.",
         async run(battle, actor) { battle.removeEffect(actor, e); battle.log(`${actor.name} turns solid again.`, { actor }); },
         estimate: (battle, actor) => actor.hp > actor.maxHp / 2 && battle.enemiesOf(actor).some(o => R().isActive(o) && battle.distance(actor, o) <= 30) ? 2 : 0
-      }] : [], flySpeed: 10, hover: true, conditionImmune: ["prone"], noAttacks: true, blocksSpells: true,
-      text: "A misty cloud: Fly Speed 10 ft (hover), Resistance to Bludgeoning, Piercing and Slashing damage, immune to Prone, Advantage on Strength, Dexterity and Constitution saves. It can't attack or cast spells.",
+      }] : [], flySpeed: 10, hover: true, conditionImmune: ["prone"], noAttacks: true, blocksSpells: true, sharesSpace: true,
+      text: "A misty cloud: Fly Speed 10 ft (hover), can enter and occupy other creatures' spaces, Resistance to Bludgeoning, Piercing and Slashing damage, immune to Prone, Advantage on Strength, Dexterity and Constitution saves. It can't attack or cast spells.",
       resist: () => ["bludgeoning", "piercing", "slashing"],
       speedCap: 10,
       saveMods(ctx) { if (["str", "dex", "con"].includes(ctx.ability)) ctx.adv("Gaseous Form"); }
@@ -924,7 +927,7 @@
       text: "A Beast within 30 ft makes a Wisdom save or is Charmed by you for 24 hours: it won't attack you. It ends if you or your allies damage it. One more Beast per slot level above 1st."
     }),
     {
-      ...buffSpell({ name: "Gaseous Form", level: 3, range: 5, effect: "gaseous", concentration: true, count: slot => slot - 2, summary: "Become mist: resist weapons, can't attack", text: "Concentration. A willing creature you touch becomes a misty cloud: Fly Speed 10 ft (it hovers), Resistance to Bludgeoning, Piercing and Slashing damage, immune to Prone, Advantage on Strength, Dexterity and Constitution saves. It can't attack or cast spells, and the spell ends on it if it drops to 0 hit points. One more creature per slot level above 3rd. (Passing through creatures isn't simulated.)" }),
+      ...buffSpell({ name: "Gaseous Form", level: 3, range: 5, effect: "gaseous", concentration: true, count: slot => slot - 2, summary: "Become mist: resist weapons, can't attack", text: "Concentration. A willing creature you touch becomes a misty cloud: Fly Speed 10 ft (it hovers), Resistance to Bludgeoning, Piercing and Slashing damage, immune to Prone, Advantage on Strength, Dexterity and Constitution saves. It can enter and occupy another creature's space. It can't attack or cast spells, and the spell ends on it if it drops to 0 hit points. One more creature per slot level above 3rd." }),
 
       estimate: (b, a, sel) => sel.targets.reduce((s, t) => s + (t !== a && t.hp > 0 && t.hp <= t.maxHp / 4 && b.enemiesOf(t).filter(e => R().isActive(e) && b.distance(e, t) <= 5).length >= 2 ? 7 : 0), 0)
     },

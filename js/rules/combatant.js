@@ -159,7 +159,8 @@
 
   function speedChange(c) {
     const list = effectDefs(c);
-    if (list.some(x => x.def.speedZero)) return { zero: true, change: 0, cap: 0 };
+
+    if (list.some(x => val(x.def.speedZero, c, x.effect))) return { zero: true, change: 0, cap: 0 };
     const penalty = Math.max(0, ...list.map(x => val(x.def.speedPenalty, c, x.effect) || 0));
     const bonus = list.reduce((s, x) => s + (val(x.def.speedBonus, c, x.effect) || 0), 0)
       - list.reduce((s, x) => s + (val(x.def.speedReduction, c, x.effect) || 0), 0);
