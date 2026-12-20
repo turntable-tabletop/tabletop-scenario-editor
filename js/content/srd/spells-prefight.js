@@ -81,6 +81,28 @@
       text: "Resistance to Poison damage; immune to being Poisoned or Frightened; higher hit point maximum.",
       resist: () => ["poison"]
     },
+
+    symbolFear: {
+      name: "Frightened (Symbol)", tone: "bad", condition: true, conditionKey: "frightened",
+      text: "Frightened of the glyph: Disadvantage on attack rolls and ability checks, it can't move closer to the glyph, and at the start of each of its turns it moves (up to 30 ft) away from it.",
+      attackerMods(ctx) { ctx.dis("attacker is Frightened"); },
+      checkMods(ctx) { ctx.dis("Frightened"); },
+      async onTurnStart(battle, c, e) {
+        if (!R().isActive(c) || R().speed(c) < 5) return;
+        const from = { ...e.data.fearFrom, size: 1 }, here = battle.distance(c, from);
+        const map = battle.movementMapFor(c, 30);
+        const spot = battle.bestSquare(c, map, q => battle.distance(q, from));
+        if (!spot || battle.distance(spot, from) <= here) return;
+        battle.log(`${c.name} backs away from the glowing Symbol.`, { actor: c });
+        await battle.moveAlong(c, map.pathTo(spot.x, spot.y, spot.z));
+      }
+    },
+
+    magicCircleBound: {
+      name: "Bound by a Magic Circle", tone: "bad",
+      text: "Held in by a reversed Magic Circle: it can't willingly leave, and has Disadvantage on attack rolls against targets outside it.",
+      attackerMods(ctx, e) { const z = ctx.battle.zones.find(x => x.id === e.data.zoneId); if (z && ctx.battle.inZone(z, ctx.attacker) && !ctx.battle.inZone(z, ctx.target)) ctx.dis("Magic Circle"); }
+    },
     symbolDiscord: {
       name: "Discord (Symbol)", tone: "bad",
       text: "Argues with everyone around it: Disadvantage on attack rolls and ability checks.",
@@ -153,41 +175,54 @@
       }
     }),
     prefightOnly({
-      name: "Symbol", level: 7, text: "Cast before the fight (1 minute): a symbol is inscribed halfway between you and the enemy. When an enemy comes within 5 feet of it, every enemy within 60 feet of it is affected once: Death (Constitution save, 10d10 Necrotic, half on a success), Discord (Wisdom save or Disadvantage on attack rolls and ability checks for a minute), Pain (Constitution save or Incapacitated for a minute), Sleep (Wisdom save or Unconscious; wakes when damaged or shaken) or Stunning (Wisdom save or Stunned for a minute). (Fear, and creatures entering the lingering area later, aren't simulated.)",
+      name: "Symbol", level: 7, text: "Cast before the fight (1 minute): a glyph is inscribed halfway between you and the enemy, set to go off when an enemy comes within 5 feet of it. It then glows for 10 minutes (the rest of the fight), filling a 60-foot-radius sphere: every creature in the sphere when it activates (your allies too) is targeted, and so is a creature that enters it for the first time on a turn or ends its turn there (once per turn). Death: Constitution save, 10d10 Necrotic, half on a success. Discord: Wisdom save or Disadvantage on attack rolls and ability checks for 1 minute. Fear: Wisdom save or Frightened of the glyph for 1 minute, moving at least 30 ft away from it on each of its turns if able. Pain: Constitution save or Incapacitated for 1 minute. Sleep: Wisdom save or Unconscious for 10 minutes (wakes when damaged or shaken). Stunning: Wisdom save or Stunned for 1 minute. (Its Dim Light isn't drawn.)",
       extra: {
-        prefightChoices: () => [{ id: "death", label: "Death (10d10 necrotic)" }, { id: "discord", label: "Discord" }, { id: "pain", label: "Pain" }, { id: "sleep", label: "Sleep" }, { id: "stunning", label: "Stunning" }],
+        prefightChoices: () => [{ id: "death", label: "Death (10d10 necrotic)" }, { id: "discord", label: "Discord" }, { id: "fear", label: "Fear" }, { id: "pain", label: "Pain" }, { id: "sleep", label: "Sleep" }, { id: "stunning", label: "Stunning" }],
         prefight(battle, c, slot, choice) {
           const kind = choice || "death", dc = R().casting(c, Arena.Spells.byId.symbol).dc;
-          const p = wardSpot(battle, c);
+          const p = wardSpot(battle, c), glyph = { x: p.x, y: p.y, z: 0, point: true };
+
+          async function strike(b, t) {
+            if (!R().isActive(t) && kind !== "death") return;
+            const ability = kind === "death" || kind === "pain" ? "con" : "wis";
+            const effect = { discord: "symbolDiscord", fear: "symbolFear", pain: "incapacitated", sleep: "sleeping", stunning: "stunned" }[kind];
+            if (effect && R().hasEffect(t, effect)) return;
+            const s = await b.savingThrow(t, ability, dc, { label: "Symbol", by: c, against: { pain: "incapacitated", stunning: "stunned", fear: "frightened" }[kind] || null });
+            if (kind === "death") { const r = D().roll("10d10"), amt = b.saveDamage(t, r.total, s.success, true, "con"); if (amt) await b.dealDamage(t, amt, "necrotic", { attacker: c, detail: `Symbol: ${r.text}` }); }
+
+            else if (!s.success) b.addEffect(t, effect, { source: c, ends: kind === "sleep" ? null : b.oneMinute(c), data: kind === "fear" ? { fearFrom: glyph } : undefined });
+          }
           battle.addZone({
             owner: c, x: p.x, y: p.y, radius: 5, name: "Symbol", once: true, endTurn: false,
             async onHit(b) {
-              b.log(`The Symbol of ${cap(kind)} flares!`, { actor: c });
-              const r = kind === "death" ? D().roll("10d10") : null;
-              for (const t of b.enemiesOf(c).filter(t => R().isActive(t) && !R().isRemoved(t) && b.distance({ x: p.x, y: p.y, size: 1 }, t) <= 60)) {
-                const ability = kind === "death" || kind === "pain" ? "con" : "wis";
-                const effect = { discord: "symbolDiscord", pain: "incapacitated", sleep: "sleeping", stunning: "stunned" }[kind];
-                const s = await b.savingThrow(t, ability, dc, { label: "Symbol", by: c, against: { pain: "incapacitated", stunning: "stunned" }[kind] || null });
-                if (kind === "death") { const amt = b.saveDamage(t, r.total, s.success, true, "con"); if (amt) await b.dealDamage(t, amt, "necrotic", { attacker: c, detail: `Symbol: ${r.text}` }); }
+              b.log(`The Symbol of ${cap(kind)} flares, and its light fills the area!`, { actor: c });
 
-                else if (!s.success) b.addEffect(t, effect, { source: c, ends: kind === "sleep" ? null : b.oneMinute(c) });
-              }
+              const glow = b.addZone({ owner: c, x: p.x, y: p.y, radius: 60, name: `Symbol of ${cap(kind)}`, affectsAll: true, enter: true, endTurn: true, startTurn: false, onHit: (bb, t) => strike(bb, t) });
+              for (const t of b.combatants.filter(t => !t.dead && !R().isRemoved(t) && b.inZone(glow, t))) if (b.oncePerTurn(t, "zone" + glow.id)) await strike(b, t);
             }
           });
         }
       }
     }),
     prefightOnly({
-      name: "Magic Circle", level: 3, text: "Cast before the fight (1 minute): a 10-foot-radius circle around your starting square wards against Celestials, Elementals, Fey, Fiends or Undead (your choice): they can't willingly enter it, and have Disadvantage on attack rolls against creatures inside. (Its other protections aren't simulated.)",
+      name: "Magic Circle", level: 3, text: "Cast before the fight (1 minute): a 10-foot-radius circle around your starting square wards against Celestials, Elementals, Fey, Fiends or Undead (your choice). Creatures of that type can't willingly enter it (teleporting in takes a Charisma save first), have Disadvantage on attack rolls against targets inside, and can't Charm or Frighten anyone inside. Reversed, it keeps such creatures from leaving instead (teleporting out takes the save) and protects those outside.",
       extra: {
-        prefightChoices: () => ["celestial", "elemental", "fey", "fiend", "undead"],
+        prefightChoices: () => ["celestial", "elemental", "fey", "fiend", "undead"].flatMap(k => [{ id: k, label: cap(k) + "s" }, { id: k + ":reverse", label: `${cap(k)}s (reversed: keep them in)` }]),
         prefight(battle, c, slot, choice) {
-          const kind = choice || "fiend";
-          battle.addZone({
-            owner: c, x: c.x, y: c.y, radius: 10, name: `Magic Circle (${kind})`, enter: false, endTurn: false, onHit: async () => {},
-            blocksEntry: o => typeOf(o).includes(kind) && battle.hostile(c, o),
-            defenseMods(ctx) { if (typeOf(ctx.attacker).includes(kind)) ctx.dis("Magic Circle"); }
+          const [kind, rev] = (choice || "fiend").split(":"), reverse = rev === "reverse", dc = R().casting(c, Arena.Spells.byId["magic-circle"]).dc;
+          const warded = o => typeOf(o).includes(kind) && battle.hostile(c, o);
+
+          const zone = battle.addZone({
+            owner: c, x: c.x, y: c.y, radius: 10, name: `Magic Circle (${kind}${reverse ? ", reversed" : ""})`, enter: false, endTurn: false, onHit: async () => {},
+            ...(reverse ? { blocksExit: warded, teleportOutSave: { ability: "cha", dc } } : { blocksEntry: warded, teleportInSave: { ability: "cha", dc } }),
+            defenseMods(ctx) { if (typeOf(ctx.attacker).includes(kind)) ctx.dis("Magic Circle"); },
+            blocksConditionFrom: (b, target, source, key) => (key === "charmed" || key === "frightened") && typeOf(source).includes(kind) && b.inZone(zone, target) !== reverse
           });
+
+          if (reverse) {
+            zone.defenseMods = null;
+            for (const o of battle.combatants.filter(warded)) battle.addEffect(o, "magicCircleBound", { source: c, data: { zoneId: zone.id } });
+          }
         }
       }
     }),

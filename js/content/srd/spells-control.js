@@ -42,8 +42,10 @@
   const Transform = {
     forms, formValue,
 
-    assume(battle, c, form, { keepMind = false, keepSpells = false } = {}) {
-      if (c.shape) Transform.revert(battle, c, true);
+    assume(battle, c, form, { keepMind = false, keepSpells = false, tempHpForm = true, tempHp = true, reform = false } = {}) {
+
+      const keptTemp = c.tempHp;
+      if (c.shape) Transform.revert(battle, c, true, { keepEffects: reform });
       if (c.form) Arena.WildShape?.revert(battle, c, true);
       const saved = Object.fromEntries(SWAP.map(k => [k, c[k]]));
       saved.abilities = { ...c.abilities };
@@ -59,18 +61,21 @@
       c.spellcasting = keepSpells ? saved.spellcasting : null;
       const added = Object.keys(fresh.resources).filter(k => !c.resources[k]);
       for (const k of added) c.resources[k] = fresh.resources[k];
-      c.shape = { id: form.id, name: form.name, saved, added, tempHpForm: true };
-      battle.giveTempHp(c, fresh.maxHp, form.name);
+
+      c.shape = { id: form.id, name: form.name, saved, added, tempHpForm };
+      if (reform) c.tempHp = keptTemp;
+      else if (tempHp) battle.giveTempHp(c, fresh.maxHp, form.name);
       battle.changed();
     },
 
-    revert(battle, c, silent = false) {
+    revert(battle, c, silent = false, { keepEffects = false } = {}) {
       const s = c.shape;
       if (!s) return;
       c.shape = null;
       for (const k of SWAP) c[k] = s.saved[k];
       for (const k of s.added) delete c.resources[k];
       c.tempHp = 0;
+      if (keepEffects) return;
       for (const e of c.effects.filter(e => Arena.Effects.def(e.key).shapeEffect)) {
         battle.removeEffect(c, e);
 
@@ -108,8 +113,21 @@
     },
     shapeChanged: {
       name: "Shape changed", tone: "good", shapeEffect: true,
-      text: "In another creature's form: that creature's statistics, with the form's hit points as temporary hit points. It changes back when they're gone or the spell ends.",
-      onRemove(battle, c) { Transform.revert(battle, c); }
+      text: "In another creature's form: that creature's statistics, with the form's hit points as temporary hit points. It changes back when the spell ends, or (Polymorph, True Polymorph) when those are gone. Shapechange: they don't end the form, and a Magic action changes to another form.",
+      onRemove(battle, c) { Transform.revert(battle, c); },
+
+      grantsActions: (e, c) => e.data?.shapechange ? [{
+        id: "shapechange-again", name: "Shapechange: New Form", cost: "action", tags: ["spell-sustain"], target: { type: "none" },
+        text: "Magic action: shape-shift into a different eligible form (Challenge Rating up to your level, not a Construct or Undead).",
+        async run(battle, actor) {
+          const list = forms({ maxCR: e.data.maxCR }).filter(m => m.id !== actor.shape?.id);
+          const form = await chooseForm(battle, actor, "Shapechange", list, strongest(list));
+          if (!form) return;
+          Transform.assume(battle, actor, form, { keepMind: true, keepSpells: true, tempHpForm: false, reform: true });
+          battle.log(`${actor.name.replace(/ \(.*\)$/, "")} shifts into ${/^[aeiou]/i.test(form.name) ? "an" : "a"} ${form.name}.`, { actor });
+        },
+        estimate: () => 0
+      }] : []
     },
     dominated: {
       name: "Dominated", tone: "bad", condition: true, conditionKey: "charmed",
@@ -299,7 +317,7 @@
       text: "Concentration. A creature within 30 ft turns into another creature whose Challenge Rating is no higher than its own (or its level), with that creature's hit points as temporary hit points. An unwilling target makes a Wisdom save. (Making it permanent after an hour, and turning objects into creatures, isn't simulated.)"
     }),
     {
-      ...base({ name: "Shapechange", level: 9, concentration: true, text: "Concentration. You turn into a creature whose Challenge Rating is no higher than your level (not a Construct or Undead), gaining its statistics and its hit points as temporary hit points. You keep your Intelligence, Wisdom, Charisma, features and Spellcasting. (Changing to another form as an action isn't simulated.)" }),
+      ...base({ name: "Shapechange", level: 9, concentration: true, text: "Concentration. You turn into a creature whose Challenge Rating is no higher than your level (not a Construct or Undead), gaining its statistics and its hit points as temporary hit points (they don't end the form). You keep your own hit points, Intelligence, Wisdom, Charisma, features and Spellcasting. A Magic action shape-shifts you into another eligible form (no new temporary hit points)." }),
       target: { type: "self" },
       tags: ["spell", "concentration", "buff"],
       summary: () => "Become a mighty creature",
@@ -308,8 +326,8 @@
         const form = await chooseForm(battle, actor, "Shapechange", list, strongest(list));
         if (!form) return;
         battle.endConcentration(actor, "switching to Shapechange");
-        Transform.assume(battle, actor, form, { keepMind: true, keepSpells: true });
-        const e = battle.addEffect(actor, "shapeChanged", { source: actor });
+        Transform.assume(battle, actor, form, { keepMind: true, keepSpells: true, tempHpForm: false });
+        const e = battle.addEffect(actor, "shapeChanged", { source: actor, data: { shapechange: true, maxCR: R().charLevel(actor) } });
         battle.startConcentration(actor, "Shapechange", [{ target: actor, effect: e }]);
         battle.log(`${actor.name.replace(/ \(.*\)$/, "")} takes the shape of ${/^[aeiou]/i.test(form.name) ? "an" : "a"} ${form.name}.`, { actor });
       },

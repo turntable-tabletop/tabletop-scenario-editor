@@ -31,16 +31,42 @@
     return out;
   }
 
+  const metalWeapons = c => c.actions.filter(a => c.kind === "hero"
+    ? a.weapon && !a.weapon.unarmed && !/club|quarterstaff|sling|bow|dart|net|whip|blowgun/i.test(a.weapon.name)
+    : /sword|axe|mace|spear|pike|halberd|glaive|dagger|scimitar|rapier|trident|morningstar|flail|hammer|lance|javelin|sickle|scythe/i.test(a.name));
   function hasMetal(c) {
-    if (c.kind === "hero") return !!c.template.metalArmor || c.actions.some(a => a.weapon && !a.weapon.unarmed && !/club|quarterstaff|sling|bow|dart|net|whip|blowgun/i.test(a.weapon.name));
+    return (c.kind === "hero" && !!c.template.metalArmor) || metalWeapons(c).length > 0;
+  }
 
-    return c.actions.some(a => /sword|axe|mace|spear|pike|halberd|glaive|dagger|scimitar|rapier|trident|morningstar|flail|hammer|lance|javelin|sickle|scythe/i.test(a.name));
+  async function heatedObject(battle, actor, t) {
+    const weapons = [...new Map(metalWeapons(t).map(a => [a.weapon?.name || a.name, a])).values()];
+    const opts = [...(t.kind === "hero" && t.template.metalArmor ? [{ id: "armor", label: "Its metal armor" }] : []), ...weapons.map(a => ({ id: a.id, label: a.weapon?.name || a.name }))];
+    if (!opts.length) return null;
+
+    const id = opts.length === 1 ? opts[0].id : await battle.ask(actor, { title: "Heat Metal", text: `Which of ${t.name}'s metal objects?`, options: opts.map((o, i) => ({ ...o, primary: i === 0 })), ai: () => opts[0].id }) || opts[0].id;
+    if (id === "armor") return { kind: "armor", name: "armor" };
+    const w = weapons.find(a => a.id === id) || weapons[0];
+    return { kind: "weapon", weaponId: w.id, name: w.weapon?.name || w.name };
   }
 
   Arena.Effects.add({
+
+    heatDropped: {
+      name: "Dropped Weapon", tone: "bad", label: e => `Dropped ${e.data.name}`,
+      text: "It dropped its red-hot weapon (Heat Metal); picking it up takes its free object interaction within 5 ft of where it fell.",
+      blocksAction: (a, e) => (a.id === e.data.weaponId || (a.weapon && a.weapon.name === e.data.name)) && `The ${e.data.name} is on the ground`,
+      grantsActions: e => [{
+        id: "pick-up-dropped", name: `Pick Up the ${e.data.name}`, cost: "free", tags: ["basic"], target: { type: "none" },
+        text: "Pick up the weapon you dropped (your free object interaction; within 5 ft of where it fell). If it's still red-hot, the next burn hits you again.",
+        usable: (b, c) => c.turn?.used?.interact ? "Already interacted with an object this turn" : b.distance(c, { x: e.data.x, y: e.data.y, z: 0, size: 1 }) > 5 ? "Too far from it" : true,
+        async run(b, c) { if (c.turn?.used) c.turn.used.interact = true; b.removeEffect(c, e); b.log(`${c.name} picks up the ${e.data.name}.`, { actor: c }); },
+
+        estimate: (b, c) => b.byId(e.sourceId)?.concentration?.name === "Heat Metal" ? 0 : 6
+      }]
+    },
     hotMetal: {
       name: "Heat Metal", tone: "bad",
-      text: "Its metal gear is red-hot: Disadvantage on attack rolls and ability checks until the start of the caster's next turn (it couldn't drop the object).",
+      text: "Its metal gear is red-hot: Disadvantage on attack rolls and ability checks until the start of the caster's next turn (it didn't drop the object).",
       attackerMods(ctx) { ctx.dis("Heat Metal"); },
       checkMods(ctx) { ctx.dis("Heat Metal"); }
     },
@@ -54,7 +80,7 @@
           if (a.turn?.heatMetalCast) return "Only on your later turns";
           const t = b.byId(e.data.targetId); return t && !t.dead && b.distance(a, t) <= 60 ? true : "The target is out of range";
         },
-        async run(battle, actor) { await heatMetal(battle, actor, battle.byId(e.data.targetId), e.data.dice, e.data.dc); },
+        async run(battle, actor) { await heatMetal(battle, actor, battle.byId(e.data.targetId), e.data.dice, e.data.dc, e.data.object); },
         estimate: () => 8
       }]
     },
@@ -187,12 +213,17 @@
     return out;
   }
 
-  async function heatMetal(battle, actor, t, dice, dc) {
+  async function heatMetal(battle, actor, t, dice, dc, object = { kind: "armor" }) {
+    if (!t || t.dead) return;
+    if (object.kind === "weapon" && t.effects.some(x => x.key === "heatDropped" && x.sourceId === actor.id)) { battle.log(`The red-hot ${object.name} lies on the ground: it burns no one.`, { actor }); return; }
     const r = D().roll(dice);
     await battle.dealDamage(t, r.total, "fire", { attacker: actor, detail: `Heat Metal: ${r.text}`, source: Arena.Spells.byId["heat-metal"] });
     if (t.dead) return;
     const s = await battle.savingThrow(t, "con", dc, { label: "Heat Metal", by: actor });
-    if (!s.success) battle.addEffect(t, "hotMetal", { source: actor, ends: { id: actor.id, at: "start" } });
+    if (!s.success && object.kind === "weapon") {
+      battle.addEffect(t, "heatDropped", { source: actor, data: { weaponId: object.weaponId, name: object.name, x: t.x, y: t.y } });
+      battle.log(`${t.name} drops the red-hot ${object.name}.`, { actor: t });
+    } else battle.addEffect(t, "hotMetal", { source: actor, ends: { id: actor.id, at: "start" } });
   }
 
   function cellZone(battle, actor, spell, sel, o) {
@@ -240,17 +271,20 @@
       estimate(battle, actor, sel) { return actor.concentration ? 0 : this.affected(battle, actor, sel).reduce((s, t) => s + (battle.hostile(actor, t) ? 5 * battle.failChance(t, "dex", this.casting(actor).dc) : -5), 0); }
     },
     {
-      ...base({ name: "Heat Metal", level: 2, concentration: true, text: "Concentration. A metal weapon or a suit of Medium or Heavy metal armor a creature within 60 ft holds or wears glows red-hot: 2d8 Fire damage now, and again as a Bonus Action on each of your later turns. After the damage, it makes a Constitution save or has Disadvantage on attack rolls and ability checks until the start of your next turn. +1d8 per slot level above 2nd. (Dropping a weapon isn't simulated, so it always counts as not dropped.)" }),
+      ...base({ name: "Heat Metal", level: 2, concentration: true, text: "Concentration. A metal weapon or a suit of Medium or Heavy metal armor a creature within 60 ft holds or wears glows red-hot: 2d8 Fire damage now, and again as a Bonus Action on each of your later turns. After the damage, it makes a Constitution save or drops the object if it can (a weapon; armor can't be dropped in a fight). If it doesn't drop it, it has Disadvantage on attack rolls and ability checks until the start of your next turn. A dropped weapon burns no one until it's picked up again. +1d8 per slot level above 2nd." }),
       target: { type: "creature", who: "enemy", range: 60 },
       summary: () => "2d8 fire each turn, Disadvantage on a failed Con save",
       validTarget: (b, a, t, from) => !hasMetal(t) ? "No metal gear" : inRange(b, a, t, 60, from),
       async run(battle, actor, sel) {
         const t = sel.targets[0], dice = `${(sel.slotLevel || 2)}d8`, dc = this.casting(actor).dc;
-        battle.log(`${actor.name} casts Heat Metal on ${t.name}'s gear.`, { actor });
-        const e = battle.addEffect(actor, "heatingMetal", { source: actor, data: { targetId: t.id, dice, dc } });
+        const object = await heatedObject(battle, actor, t) || { kind: "armor", name: "armor" };
+        battle.log(`${actor.name} casts Heat Metal on ${t.name}'s ${object.name}.`, { actor });
+        battle.endConcentration(actor, "switching to Heat Metal");
+        battle.startConcentration(actor, "Heat Metal", []);
+        const e = battle.addEffect(actor, "heatingMetal", { source: actor, data: { targetId: t.id, dice, dc, object } });
+        if (e) actor.concentration.links.push({ target: actor, effect: e });
         if (actor.turn) actor.turn.heatMetalCast = true;
-        battle.startConcentration(actor, "Heat Metal", [{ target: actor, effect: e }]);
-        await heatMetal(battle, actor, t, dice, dc);
+        await heatMetal(battle, actor, t, dice, dc, object);
       },
       estimate: (b, a) => a.concentration ? 0 : 12
     },

@@ -444,8 +444,8 @@
         return d(cell) < d(from);
       }) ? base : 0;
 
-      const fears = R().effectDefs(c).filter(x => (x.def.conditionKey || x.effect.key) === "frightened" && x.effect.sourceId && x.effect.sourceId !== c.id)
-        .map(x => this.byId(x.effect.sourceId)).filter(o => o && !o.dead);
+      const fears = R().effectDefs(c).filter(x => (x.def.conditionKey || x.effect.key) === "frightened" && (x.effect.data?.fearFrom || (x.effect.sourceId && x.effect.sourceId !== c.id)))
+        .map(x => x.effect.data?.fearFrom ? { ...x.effect.data.fearFrom, size: 1 } : this.byId(x.effect.sourceId)).filter(o => o && !o.dead);
       const fearStep = (cell, from) => from && fears.some(o => {
         const d = p => this.distance(o, { x: p.x, y: p.y, z: p.z ?? 0, size: c.size, spaceSize: c.spaceSize });
         return d(cell) < d(from);
@@ -1358,6 +1358,11 @@
       const ward = this.zones.find(zn => zn.noTeleportAcross && this.inZone(zn, c) !== this.inZone(zn, c, dest));
       if (ward) { this.log(`${c.name} can't teleport across the ${ward.name}.`, { actor: c }); return false; }
 
+      const ward2 = this.zones.find(zn => zn.teleportInSave && zn.blocksEntry?.(c) && !this.inZone(zn, c) && this.inZone(zn, c, dest));
+      if (ward2) {
+        const s = await this.savingThrow(c, ward2.teleportInSave.ability, ward2.teleportInSave.dc, { label: ward2.name, by: this.byId(ward2.ownerId) || null });
+        if (!s.success) { this.log(`${c.name} fails to teleport into the ${ward2.name}: the magic is wasted.`, { actor: c }); return false; }
+      }
       const cage = this.zones.find(zn => zn.teleportOutSave && zn.blocksExit?.(c) && this.inZone(zn, c) && !this.inZone(zn, c, dest));
       if (cage) {
         const s = await this.savingThrow(c, cage.teleportOutSave.ability, cage.teleportOutSave.dc, { label: cage.name, by: this.byId(cage.ownerId) || null });
@@ -2372,7 +2377,7 @@
         return null;
       }
 
-      if (def.condition && source && source !== target && R().hookSources(target).some(({ owner, effect }) => owner.blocksConditionFrom?.(source, def.conditionKey || key, effect))) {
+      if (def.condition && source && source !== target && (R().hookSources(target).some(({ owner, effect }) => owner.blocksConditionFrom?.(source, def.conditionKey || key, effect)) || this.zones.some(z => z.blocksConditionFrom?.(this, target, source, def.conditionKey || key)))) {
         this.log(`${target.name} is protected from being ${def.name} by ${source.name}.`, { kind: "save" });
         return null;
       }

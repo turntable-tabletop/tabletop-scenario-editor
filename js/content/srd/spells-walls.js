@@ -412,7 +412,7 @@
       }
     },
     {
-      ...base({ name: "Forcecage", level: 7, concentration: true, text: "Concentration, up to 1 hour. An invisible cage of force, a cube up to 20 ft on a side, appears within 100 ft. A creature completely inside is trapped: it can't leave by walking, and nothing can get in; attacks and spells pass between the bars. A creature only partly inside is pushed out. A trapped creature that tries to teleport out first makes a Charisma save: on a failure the magic is wasted and it stays put. It can't be dispelled. (The solid 10-ft box version isn't simulated.)" }),
+      ...base({ name: "Forcecage", level: 7, concentration: true, text: "Concentration, up to 1 hour. An invisible cage of force, a cube up to 20 ft on a side, appears within 100 ft. A creature completely inside is trapped: it can't leave by walking, and nothing can get in; attacks and spells pass between the bars. A creature only partly inside is pushed out. A trapped creature that tries to teleport out first makes a Charisma save: on a failure the magic is wasted and it stays put. It can't be dispelled. Or make it a solid box 10 ft on a side: nothing passes through it either way, attacks included, and no spell is cast into or out of it." }),
       ...areaMethods({ shape: "square", size: 20, range: 100 }),
       tags: ["spell", "concentration", "control"],
       summary: () => "trap creatures in a 20-ft cage",
@@ -420,8 +420,10 @@
       trapped(battle, cells) { return battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && G().footprint(c.x, c.y, c.size).every(k => has(cells, k))); },
       areaCells(battle, actor, point) { return this.cageCells(point); },
       async run(battle, actor, sel) {
+
+        const box = (sel.forcecage || await battle.ask(actor, { title: "Forcecage", text: "A cage or a box?", options: [{ id: "cage", label: "Cage (20 ft; attacks and spells pass the bars)", primary: true }, { id: "box", label: "Box (10 ft; solid, blocks spells in and out)" }], ai: () => "cage" })) === "box";
         battle.endConcentration(actor, "switching to Forcecage");
-        const cells = this.cageCells(sel.point), dc = this.casting(actor).dc;
+        const cells = box ? G().footprint(sel.point.x, sel.point.y, 2) : this.cageCells(sel.point), dc = this.casting(actor).dc;
 
         for (const c of battle.combatants) {
           if (c.dead || R().isRemoved(c)) continue;
@@ -432,7 +434,8 @@
           for (let r = 1; !spot && r < Math.max(battle.grid.width, battle.grid.height); r++) spot = G().ring(c.x, c.y, r).find(p => clear(p.x, p.y)) || null;
           if (spot) { c.x = spot.x; c.y = spot.y; battle.log(`${c.name} is pushed out of the Forcecage.`, { actor: c }); }
         }
-        const zone = battle.addZone({ owner: actor, name: "Forcecage", cells, concentration: true, affectsAll: true, enter: false, endTurn: false, blocksEntry: () => true, blocksExit: () => true, teleportOutSave: { ability: "cha", dc } });
+        const zone = battle.addZone({ owner: actor, name: box ? "Forcecage (box)" : "Forcecage", cells, concentration: true, affectsAll: true, enter: false, endTurn: false, blocksEntry: () => true, blocksExit: () => true, teleportOutSave: { ability: "cha", dc },
+          ...(box ? { barrier: true, globe: 9, globeBoth: true } : {}) });
         const caught = this.trapped(battle, cells);
         battle.log(`${actor.name} casts Forcecage${caught.length ? `, trapping ${caught.map(c => c.name).join(" and ")}` : ""}.`, { actor });
         battle.startConcentration(actor, "Forcecage", []);

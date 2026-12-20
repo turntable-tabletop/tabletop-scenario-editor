@@ -239,8 +239,14 @@
         const roll = D().roll("12d6");
         const amount = battle.saveDamage(t, roll.total, s.success, true, "dex");
         if (amount > 0) await battle.dealDamage(t, amount, L.type, { attacker: owner, detail: `${L.colour} layer: ${roll.text}${amount !== roll.total ? " → halved" : ""}` });
-      } else if (!s.success && !R().hasEffect(t, L.effect)) {
-        battle.addEffect(t, L.effect, { source: owner, data: { saveEnds: { ability: L.ends, dc } } });
+      } else if (s.success) continue;
+
+      else if (L.colour === "Indigo") {
+        if (!R().hasEffect(t, "prismaticIndigo") && battle.addEffect(t, "restrained", { source: owner })) battle.addEffect(t, "prismaticIndigo", { source: owner, data: { dc, s: 0, f: 0, whileEffect: "restrained" } });
+      }
+
+      else if (!t.effects.some(x => x.key === "blinded" && x.sourceId === owner.id && x.data?.violet) && battle.addEffect(t, "blinded", { source: owner, data: { violet: true } })) {
+        battle.addEffect(owner, "prismaticViolet", { source: t, data: { dc } });
       }
     }
   }
@@ -448,7 +454,7 @@
       }
     },
     {
-      ...base({ name: "Prismatic Wall", level: 9, text: "A shimmering wall of seven colours appears within 60 ft for 10 minutes: up to 90 ft long, or a globe 30 ft across. It blocks sight and stops ranged weapon attacks. If it would pass through a creature's space, the spell fails. When it appears, each enemy within 20 ft makes a Constitution save or is Blinded for 1 minute. An enemy passing through it makes a Dexterity save for each layer: Red 12d6 Fire, Orange 12d6 Acid, Yellow 12d6 Lightning, Green 12d6 Poison, Blue 12d6 Cold (half on a success each), Indigo Restrained (Constitution save at the end of each turn ends it), Violet Blinded (Wisdom save at the end of each turn ends it). You and your allies pass through safely. (Petrification, banishment and destroying the layers one by one aren't simulated.)" }),
+      ...base({ name: "Prismatic Wall", level: 9, text: "A shimmering wall of seven colours appears within 60 ft for 10 minutes: up to 90 ft long, or a globe 30 ft across. It blocks sight and stops ranged weapon attacks. If it would pass through a creature's space, the spell fails. An enemy that can see it and moves within 20 ft of it or starts its turn there makes a Constitution save or is Blinded for 1 minute. An enemy passing through it makes a Dexterity save for each layer: Red 12d6 Fire, Orange 12d6 Acid, Yellow 12d6 Lightning, Green 12d6 Poison, Blue 12d6 Cold (half on a success each), Indigo Restrained (a Constitution save at the end of each of its turns: three successes end it, three failures turn it to stone), Violet Blinded (a Wisdom save at the start of your next turn: a success ends it, a failure sends it to another plane). You and your allies pass through safely. (Destroying the layers one by one isn't simulated.)" }),
       ...Arena.Walls.wallArea({ range: 60, auto: 18, shapes: [STRAIGHT(18), { id: "globe", kind: "ring", name: "Globe, 30 ft across", radius: 15 }] }),
       tags: ["spell", "zone"],
       summary(actor) { return `DC ${this.casting(actor).dc} · seven-layer wall`; },
@@ -462,11 +468,17 @@
           owner: actor, name: "Prismatic Wall", cells, affectsAll: true, enter: true, endTurn: false, obscures: "heavy", blocksMissiles: true,
           async onHit(b, t, zone) { if (b.hostile(actor, t)) await throughPrism(b, actor, t, dc); }
         });
-        for (const t of battle.combatants.filter(c => !c.dead && battle.hostile(actor, c) && cells.some(k => G().distanceFt(c, { x: k.x, y: k.y, size: 1 }) <= 20))) {
-          if (R().hasEffect(t, "blinded") || !cells.some(k => G().lineOfSight(battle.grid, t, { x: k.x, y: k.y, z: 0, size: 1 }))) continue;
-          const s = await battle.savingThrow(t, "con", dc, { label: "Prismatic Wall", by: actor });
-          if (!s.success) battle.addEffect(t, "blinded", { source: actor });
-        }
+
+        const near = [];
+        for (let y = 0; y < battle.grid.height; y++) for (let x = 0; x < battle.grid.width; x++) if (cells.some(k => G().distanceFt({ x, y, size: 1 }, { x: k.x, y: k.y, size: 1 }) <= 20)) near.push({ x, y });
+        battle.addZone({
+          owner: actor, name: "Prismatic Wall (glare)", cells: near, affectsAll: true, enter: true, startTurn: true, endTurn: false,
+          async onHit(b, t) {
+            if (!b.hostile(actor, t) || t.effects.some(x => x.key === "blinded" && x.data?.glare) || Arena.Vision.isBlinded(t) || !cells.some(k => G().lineOfSight(b.grid, t, { x: k.x, y: k.y, z: 0, size: 1 }))) return;
+            const s = await b.savingThrow(t, "con", dc, { label: "Prismatic Wall", by: actor, against: "blinded" });
+            if (!s.success) b.addEffect(t, "blinded", { source: actor, ends: b.oneMinute(actor), data: { glare: true } });
+          }
+        });
       },
 
       estimate(battle, actor, sel, from = actor) {
