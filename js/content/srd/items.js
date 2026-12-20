@@ -32,7 +32,8 @@
       text: "Speed doubled; Opportunity Attacks against it have Disadvantage.",
       targetMods(ctx) { if (ctx.opts?.opportunity) ctx.dis("Boots of Speed"); }
     },
-    displaced: { name: "Displacement", tone: "good", text: "Attacks against it have Disadvantage (Cloak of Displacement).", targetMods(ctx) { ctx.dis("Cloak of Displacement"); } },
+
+    displaced: { name: "Displacement", tone: "good", text: "Attacks against it have Disadvantage (Cloak of Displacement), except while its Speed is 0.", targetMods(ctx) { if (R().speed(ctx.target) > 0) ctx.dis("Cloak of Displacement"); } },
     giantStrength: {
       name: "Giant Strength", tone: "good", text: "Strength raised by a Potion of Giant Strength.",
       onRemove(battle, c, e) { if (e.data.old !== undefined) c.abilities.str = e.data.old; }
@@ -49,8 +50,9 @@
     },
     woundingCurse: { name: "Wounded", tone: "bad", noHealing: true, text: "Can't regain hit points (Sword of Wounding). Saves at the end of each of its turns." },
     withered: {
-      name: "Withered", tone: "bad", text: "Disadvantage on Strength and Constitution saves (Staff of Withering).",
-      saveMods(ctx) { if (ctx.ability === "str" || ctx.ability === "con") ctx.dis("Staff of Withering"); }
+      name: "Withered", tone: "bad", text: "Disadvantage on Strength and Constitution checks and saves for 1 hour (Staff of Withering).",
+      saveMods(ctx) { if (ctx.ability === "str" || ctx.ability === "con") ctx.dis("Staff of Withering"); },
+      checkMods(ctx) { if (ctx.ability === "str" || ctx.ability === "con") ctx.dis("Staff of Withering"); }
     },
     swornEnemy: { name: "Sworn Enemy", tone: "bad", text: "The Oathbow's wielder has Advantage on ranged attacks against it, and deals +3d6 Piercing damage." },
     defenderAc: { name: "Defender", tone: "good", acBonus: (c, e) => e.data.ac || 0, text: "Part of the Defender's bonus moved to AC." },
@@ -528,15 +530,15 @@
         const key = api.resource(7, "Wand of Paralysis charges");
         api.action(Arena.Spells.builders.saveSpell({
           id: `paralysis-${inst.uid}`, name: "Wand of Paralysis", level: 0, isSpell: false, resource: key, range: 60,
-          ability: "con", condition: { key: "paralyzed", saveEnds: true }, conditionValue: 18,
-          text: "Magic action, 1 charge: a creature within 60 ft makes a DC 15 Constitution save or is Paralyzed (it repeats the save each turn)."
+          ability: "con", condition: { key: "paralyzed", saveEnds: true, ends: "oneMinute" }, conditionValue: 18,
+          text: "Magic action, 1 charge: a creature within 60 ft makes a DC 15 Constitution save or is Paralyzed for 1 minute (it repeats the save at the end of each of its turns)."
         })).casting = () => ({ dc: 15, mod: 0, attack: 0 });
       }
     },
     "wand-of-fear": { arena: "partial", missing: "Command is limited to flee or grovel (here it knocks Prone).", compile(ctx, inst, api) { api.resource(7, "Wand of Fear charges"); api.spell("command", { cost: 1, dc: 15 }); api.spell("fear", { cost: 3, dc: 15 }); } },
     "wand-of-binding": { arena: "full", compile(ctx, inst, api) { api.resource(7, "Wand of Binding charges"); api.spell("hold-person", { cost: 2, dc: 17 }); api.spell("hold-monster", { cost: 5, dc: 17 }); } },
     "wand-of-the-war-mage-1-2-or-3": { arena: "full", variants: plusVariants(), compile(ctx, inst, api) { api.spellBonus({ attack: api.variant.bonus }); } },
-    "wand-of-web": { arena: "full", compile(ctx, inst, api) { api.resource(7, "Wand of Web charges"); api.spell("web", { cost: 1, dc: 15 }); } },
+    "wand-of-web": { arena: "full", compile(ctx, inst, api) { api.resource(7, "Wand of Web charges"); api.spell("web", { cost: 1, dc: 13 }); } },
 
     "staff-of-fire": { arena: "full", compile(ctx, inst, api) { api.resist(["fire"]); api.resource(10, "Staff of Fire charges"); api.spell("burning-hands", { cost: 1 }); api.spell("fireball", { cost: 3 }); api.spell("wall-of-fire", { cost: 4 }); } },
     "staff-of-frost": { arena: "full", compile(ctx, inst, api) { api.resist(["cold"]); api.resource(10, "Staff of Frost charges"); api.spell("cone-of-cold", { cost: 5 }); api.spell("ice-storm", { cost: 4 }); api.spell("fog-cloud", { cost: 1 }); api.spell("wall-of-ice", { cost: 4 }); } },
@@ -710,7 +712,9 @@
       arena: "full", compile(ctx, inst, api) { api.ac(1); api.feature("magic-resistance"); api.resource(12, "Scarab of Protection charges"); api.feature("item-scarab-of-protection"); },
       rescueOptions(battle, c, info) {
         const key = Object.keys(c.resources).find(k => c.template.resourceNames?.[k] === "Scarab of Protection charges"); const r = key && c.resources[key];
-        const fromUndead = info.by && isType(info.by, "undead");
+
+        const spell = info.source?.tags?.includes("spell") ? info.source : Arena.Spells.byId[battle.spellContext()?.id];
+        const fromUndead = (info.by && isType(info.by, "undead")) || spell?.school === "Necromancy";
         if (info.kind !== "save" || !(r?.left > 0) || !R().canReact(c) || !fromUndead) return [];
         return [{ id: "scarab", label: `Scarab of Protection (succeed, ${r.left} charges)`, succeed: true, pay: () => { r.left--; c.reactionAvailable = false; } }];
       }
@@ -744,8 +748,8 @@
       arena: "full",
       compile(ctx, inst, api) {
         const a = api.action(Arena.Spells.builders.saveSpell({ id: `horn-${inst.uid}`, name: "Horn of Blasting", level: 0, isSpell: false,
-          ability: "con", damage: "5d8", type: "thunder", half: true, condition: { key: "deafened" }, area: { shape: "cone", size: 30 },
-          text: "Magic action: a 30-foot Cone, DC 15 Constitution save: 5d8 Thunder damage and Deafened (half and not Deafened on a success). Each use has a 20% chance to explode for 10d6 Force damage to you.",
+          ability: "con", damage: "5d8", type: "thunder", half: true, condition: { key: "deafened", ends: "oneMinute" }, area: { shape: "cone", size: 30 },
+          text: "Magic action: a 30-foot Cone, DC 15 Constitution save: 5d8 Thunder damage and Deafened for 1 minute (half and not Deafened on a success). Each use has a 20% chance to explode for 10d6 Force damage to you.",
           after: async (b, actor) => { if (D().die(100) <= 20) { b.log("The horn explodes!", { actor }); await b.applyDamageParts(actor, [{ expr: "10d6", type: "force", label: "Horn explodes" }], {}); actor.actions = actor.actions.filter(x => x.id !== `horn-${inst.uid}`); } } }));
         a.casting = () => ({ dc: 15, mod: 0, attack: 0 });
       }
@@ -790,7 +794,8 @@
           estimate: () => 2 });
       }
     },
-    "eyes-of-charming": { arena: "full", compile(ctx, inst, api) { api.resource(3, "Eyes of Charming charges"); api.spell("charm-person", { cost: 1, dc: 13 }); } },
+
+    "eyes-of-charming": { arena: "full", compile(ctx, inst, api) { api.resource(3, "Eyes of Charming charges"); for (const n of [1, 2, 3]) api.spell("charm-person", { cost: n, level: n, dc: 13 }); } },
     "boots-of-striding-and-springing": { arena: "full", compile(ctx, inst, api) { ctx.minSpeed = Math.max(ctx.minSpeed || 0, 30); api.feature("jump-boost"); } }
   };
 
