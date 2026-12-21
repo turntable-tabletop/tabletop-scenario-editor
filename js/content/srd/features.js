@@ -39,6 +39,7 @@
     },
     { id: "flyby", name: "Flyby", text: "Doesn't provoke Opportunity Attacks when it flies out of reach.", noOpportunityAttacks: true },
     { id: "monster-spider-climb", name: "Spider Climb", climbs: true, text: "Climbs up, down and across walls and along ceilings at its Speed." },
+    { id: "monster-web-walker", name: "Web Walker", ignoresWebs: true, text: "Webs never Restrain it (the Web spell and other webbing)." },
     { id: "incorporeal-movement", name: "Incorporeal Movement", text: "Moves through other creatures as if they were Difficult Terrain. (Walls stay solid in the arena.)", passThroughCreatures: true },
     {
       id: "regeneration", name: "Regeneration",

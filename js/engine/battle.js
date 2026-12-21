@@ -1012,6 +1012,8 @@
         const wasDisengaged = !!t?.disengaged;
         const spellCtx = action.tags?.includes("spell") ? this.beginSpell(actor, action, sel.slotLevel) : null;
 
+        if (spellCtx) spellCtx.soleTarget = action.target?.type === "creature" && !action.area && sel.targets?.length === 1 ? sel.targets[0].id : null;
+
         try { await (sel.door ? Arena.Objects.strike(this, actor, action, sel.door, sel) : action.run(this, actor, sel)); } finally { actor._distant = false; actor._touchFrom = null; if (spellCtx) this.endSpell(); }
 
         if (sel.metamagic?.includes("extended") && !sel.metamagic.includes("crystal") && actor.concentration && actor.concentration.spell?.id === action.id) actor.concentration.extended = true;

@@ -29,7 +29,8 @@
     },
     scintillating: {
       name: "Scintillating Colors", tone: "good",
-      text: "Dazzling hues: creatures that can see it have Disadvantage on attack rolls against it.",
+      text: "Dazzling hues: creatures that can see it have Disadvantage on attack rolls against it. The robe sheds Bright Light in a 30-foot radius and Dim Light for 30 feet more.",
+      light: { bright: 30, dim: 30 },
       targetMods(ctx) { if (V().canSee(ctx.battle, ctx.attacker, ctx.target)) ctx.dis("Robe of Scintillating Colors"); }
     },
 
@@ -99,7 +100,7 @@
         const t = sel.targets[0];
         b.log(`A flaming fissure opens under ${t.name}!`, { actor: a });
         const s = await b.savingThrow(t, "dex", 20, { label, by: a, mode: weak(t) ? "disadvantage" : null, disReason: weak(t) ? weakText : null });
-        if (!s.success) b.kill(t, `${t.name} falls into the fissure and is destroyed.`);
+        if (!s.success) b.kill(t, `${t.name} falls into the fissure and is destroyed, leaving no remains.`, { dust: true });
         else await b.applyDamageParts(t, [{ expr: "4d6", type: "psychic", label }], { attacker: a });
       },
       estimate: (b, a, sel) => { const t = sel.targets[0]; return b.failChance(t, "dex", 20) * (t.hp + 10) * (weak(t) ? 1.5 : 1) + 7; }
@@ -111,6 +112,7 @@
     "wand-of-polymorph": { arena: "full", compile(ctx, inst, api) { api.resource(7, "Wand of Polymorph charges"); api.spell("polymorph", { cost: 1, dc: 15 }); } },
     "staff-of-charming": {
       arena: "partial", missing: "Reflect Enchantment (turning a spell back on its caster), and Comprehend Languages.",
+
       compile(ctx, inst, api) {
         api.resource(10, "Staff of Charming charges");
         api.spell("charm-person", { cost: 1 }); api.spell("command", { cost: 1 });
@@ -120,6 +122,7 @@
       rescueOptions(battle, c, info) {
         const k = resKey(c, "Staff of Charming (resist)"), r = k && c.resources[k];
         if (info.kind !== "save" || !(r?.left > 0) || info.source?.school !== "Enchantment" || !info.source?.tags?.includes("spell")) return [];
+        if (battle.spellContext()?.soleTarget !== c.id) return [];
         return [{ id: "staff-charming", label: "Staff of Charming (succeed, once a day)", succeed: true, pay: () => { r.left--; } }];
       }
     },
@@ -379,17 +382,20 @@
       arena: "full",
       compile(ctx, inst, api) {
         const key = api.resource(3, "Pipes of Haunting charges");
+
+        const immune = t => !!t._pipesImmune?.[inst.uid];
         const a = api.action(Arena.Spells.builders.saveSpell({
           id: `pipes-${inst.uid}`, name: "Pipes of Haunting", level: 0, isSpell: false, resource: key,
           ability: "wis", condition: { key: "frightened", saveEnds: true }, area: { shape: "emanation", radius: 30 },
-          filter: (t, actor, b) => b.hostile(actor, t) ? true : "Not chosen",
-          text: "Magic action, 1 charge: creatures of your choice within 30 ft make a DC 15 Wisdom save or are Frightened for 1 minute (they repeat the save each turn)."
+          filter: (t, actor, b) => !b.hostile(actor, t) ? "Not chosen" : immune(t) ? "Immune to these pipes" : true,
+          text: "Magic action, 1 charge: creatures of your choice within 30 ft make a DC 15 Wisdom save or are Frightened for 1 minute (they repeat the save each turn). A creature that succeeds is immune to these pipes for 24 hours."
         }));
         a.casting = () => ({ dc: 15, mod: 0, attack: 0 });
+        a.onSave = async (b, actor, t) => { (t._pipesImmune ||= {})[inst.uid] = true; };
       }
     },
     "robe-of-scintillating-colors": {
-      arena: "partial", missing: "The light it sheds.",
+      arena: "full",
       compile(ctx, inst, api) {
         const key = api.resource(3, "Robe of Scintillating Colors charges");
         api.action({ id: `scintillate-${inst.uid}`, name: "Robe of Scintillating Colors", cost: "action", resource: key, tags: ["item"], target: { type: "none" },
@@ -426,7 +432,7 @@
   const GIANT_FLY = { id: "giant-fly", name: "Giant Fly", kind: "monster", size: 2, type: "Large Beast", ac: 11, hp: 19, speed: 30, fly: 60, prof: 2, cr: "0",
     abilities: { str: 14, dex: 13, con: 13, int: 2, wis: 10, cha: 3 }, senses: { darkvision: 60 }, actions: [] };
 
-  function summonFromItem(b, a, ids, { label, hostile = false, kind = "item" } = {}) {
+  function summonFromItem(b, a, ids, { label, hostile = false, kind = "item", link = false } = {}) {
     const out = [];
     let neutral = null;
     for (const id of ids) {
@@ -442,20 +448,22 @@
         out.push(c);
         continue;
       }
-      const c = Arena.Summons.summon(b, a, { ...m, alwaysCommanded: true, summonKind: kind }, a, { label: m.name, link: false });
+      const c = Arena.Summons.summon(b, a, { ...m, alwaysCommanded: true, summonKind: kind }, a, { label: m.name, link });
       if (c) out.push(c);
     }
     return out;
   }
 
-  function summonAction(api, inst, { name, pick, text, uses = 1, cost = "action", hostile = null, estimate = 8 }) {
+  function summonAction(api, inst, { name, pick, text, uses = 1, cost = "action", hostile = null, estimate = 8, concentration = false }) {
     const key = api.resource(uses, name);
-    return api.action({ id: `summon-${inst.uid}`, name, cost, resource: key, tags: ["item"], target: { type: "none" }, text,
+    return api.action({ id: `summon-${inst.uid}`, name, cost, resource: key, tags: ["item", ...(concentration ? ["concentration"] : [])], target: { type: "none" }, text,
       async run(b, a) {
-        b.log(`${a.name} uses the ${name.split(":")[0]}.`, { actor: a });
-        summonFromItem(b, a, pick(b, a), { label: name.split(":")[0], hostile: hostile ? hostile(b, a) : false });
+        const label = name.split(":")[0];
+        if (concentration) { b.endConcentration(a, `switching to the ${label}`); b.startConcentration(a, label, []); }
+        b.log(`${a.name} uses the ${label}.`, { actor: a });
+        summonFromItem(b, a, pick(b, a), { label, hostile: hostile ? hostile(b, a) : false, link: concentration });
       },
-      estimate: (b, a) => b.enemiesOf(a).some(e => R().isActive(e)) ? estimate : 0 });
+      estimate: (b, a) => !b.enemiesOf(a).some(e => R().isActive(e)) ? 0 : concentration && a.concentration ? estimate / 2 : estimate });
   }
   const ELEMENTAL_RULE = (id, word) => ({
     arena: "partial", missing: `The ${word} the item needs isn't tracked; the elemental appears beside you.`,
@@ -537,8 +545,9 @@
       }
     },
     "ring-of-djinni-summoning": {
-      arena: "partial", missing: "The djinni stays for the fight instead of needing Concentration.",
-      compile(ctx, inst, api) { summonAction(api, inst, { name: "Ring of Djinni Summoning", pick: () => ["djinni"], estimate: 14, text: "Magic action: summon a Djinni that obeys you and acts right after you." }); }
+      arena: "partial", missing: "The djinni appears beside you, not anywhere you choose within 120 ft.",
+      compile(ctx, inst, api) { summonAction(api, inst, { name: "Ring of Djinni Summoning", pick: () => ["djinni"], estimate: 14, concentration: true,
+        text: "Magic action: summon a Djinni that obeys you and acts right after you. It stays while you keep Concentration (up to 1 hour) or until it drops to 0 HP. Once a day." }); }
     },
     "bag-of-tricks": {
       arena: "full", variants: Object.keys(BAGS).map(id => ({ id, name: cap(id) })),
@@ -629,8 +638,10 @@
     },
     "boots-of-the-winterlands": { arena: "partial", missing: "Ignoring icy or snowy Difficult Terrain (maps don't mark it).", compile(ctx, inst, api) { api.resist(["cold"]); } },
     "cloak-of-arachnida": {
-      arena: "partial", missing: "Climbing walls and ceilings, walking through webs, and the doubled Web area.",
-      compile(ctx, inst, api) { api.resist(["poison"]); api.resource(1, "Cloak of Arachnida (Web)"); api.spell("web", { cost: 1, dc: 13 }); }
+      arena: "partial", missing: "The doubled Web area.",
+      compile(ctx, inst, api) { api.resist(["poison"]); api.resource(1, "Cloak of Arachnida (Web)"); api.spell("web", { cost: 1, dc: 13 }); },
+
+      climbs: true, ignoresWebs: true
     },
     "rod-of-rulership": {
       arena: "partial", missing: "Commanding the charmed creatures: here they just won't attack you.",
@@ -739,7 +750,7 @@
   potion("potion-of-diminution", { text: "The reduce effect of Enlarge/Reduce for 1d4 hours: one size smaller, Disadvantage on Strength checks and saves, weapon damage 1d4 lower.",
     effect: async (b, a, t) => { const old = t.size; if (old > 0) b.resize(t, old - 1); b.addEffect(t, "reduced", { source: a, data: { oldSize: old } }); } });
 
-  const HOOKS = ["onAttackHit", "attackerMods", "targetMods", "saveMods", "checkMods", "rescueOptions", "initiativeMods", "onTurnStart", "onBattleStart", "reduceIncoming", "senses", "swimSpeed", "safeFall", "enemyTurnStart", "revealsInvisible", "light", "onDamaged", "afterCastSpell"];
+  const HOOKS = ["onAttackHit", "attackerMods", "targetMods", "saveMods", "checkMods", "rescueOptions", "initiativeMods", "onTurnStart", "onBattleStart", "reduceIncoming", "senses", "swimSpeed", "safeFall", "enemyTurnStart", "revealsInvisible", "light", "onDamaged", "afterCastSpell", "climbs", "ignoresWebs"];
   const features = [];
   for (const [id, r] of Object.entries(RULES)) {
     const def = I.byId[id];

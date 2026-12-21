@@ -38,7 +38,8 @@
     "Avoidance": "avoidance",
     "Sunlight Sensitivity": "sunlight-sensitivity",
     "Incorporeal Movement": "incorporeal-movement",
-    "Spider Climb": "monster-spider-climb"
+    "Spider Climb": "monster-spider-climb",
+    "Web Walker": "monster-web-walker"
   };
 
   const HARMLESS = /^(Amphibious|Water Breathing|Hold Breath|Web Walker|Illumination|Immutable Form|Siege Monster|Standing Leap|Mimicry|Divine Awareness|Inscrutable|Ethereal Sight|Forbiddance|Keen Senses|Ice Walk|Tunneler|Earth Glide|Echolocation|Beast of Burden|Disintegration|[Ss]peak [Ww]ith [\w ]+|.* Restoration)$/;

@@ -258,6 +258,8 @@
           concentration: true, endTurn: false, startTurn: true, obscures: "light",
           onHit: async (b, t) => {
             if (t.effects.some(e => e.key === "restrained" && e.data?.webZone === z.id)) return;
+
+            if (t.features?.some(f => f.ignoresWebs)) return;
             const s = await b.savingThrow(t, "dex", dc, { label: "Web", against: "restrained", by: actor });
             if (s.success) return;
             const e = b.addEffect(t, "restrained", { source: actor, data: { name: "Web", webZone: z.id, escape: [{ ability: "str", skill: "athletics", dc, label: "Tear free" }] } });
