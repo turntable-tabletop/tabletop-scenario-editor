@@ -169,7 +169,26 @@
     }
     shoveOut(battle, name);
     battle.changed();
-    return battle.addEffect(actor, "wallRaised", { source: actor, data: { name, tiles, forced, zoneId } });
+    return battle.addEffect(actor, "wallRaised", { source: actor, data: { name, tiles, forced, zoneId, objects: [] } });
+  }
+
+  function breakableSections(battle, actor, e, o) {
+    const g = battle.grid, tiles = e.data.tiles;
+    for (let n = 0; n * o.per < tiles.length; n++) {
+      const part = tiles.slice(n * o.per, (n + 1) * o.per);
+      const cells = part.map(t => ({ x: t.i % g.width, y: Math.floor(t.i / g.width) }));
+      const obj = Arena.Objects.addSpellObject(battle, {
+        name: `${e.data.name} (section)`, cells, ac: o.ac, hp: o.hp, maxHp: o.hp, immune: o.immune, vulnerable: o.vulnerable, solid: true,
+        text: o.text, owner: actor.id,
+        onBreak(b) {
+          for (const t of part) if (g.tiles[t.i] === "wall") g.tiles[t.i] = t.old;
+          e.data.objects = e.data.objects.filter(x => x !== obj);
+          b.changed();
+          o.onBreak?.(b, cells);
+        }
+      });
+      e.data.objects.push(obj);
+    }
   }
 
   const sideValue = (battle, actor, list, per) => list.reduce((s, t) => s + (battle.hostile(actor, t) ? per(t) : -per(t) * 1.5), 0);
@@ -182,6 +201,7 @@
       text: "A wall you made stands while you concentrate.",
       onRemove(battle, c, e) {
         for (const t of e.data.tiles) battle.grid.tiles[t.i] = t.old;
+        for (const o of e.data.objects || []) Arena.Objects.removeSpellObject(battle, o);
         for (const i of e.data.forced || []) battle.grid.force?.delete(i);
         if (e.data.zoneId !== null && e.data.zoneId !== undefined) { const z = battle.zones.find(x => x.id === e.data.zoneId); if (z) battle.removeZone(z); }
         battle.changed();
@@ -229,6 +249,8 @@
     battle.log(`A gust of wind roars away from ${actor.name}.`, { actor });
     const targets = area.affected(battle, actor, sel);
     gustZone(battle, actor, area, sel, dc);
+
+    Arena.PrismaticWall?.blow(battle, area.areaCells(battle, actor, sel.point), actor);
     for (const t of targets) {
       const s = await battle.savingThrow(t, "str", dc, { label: "Gust of Wind", by: actor });
       if (!s.success) await battle.push(actor, t, 15);
@@ -290,6 +312,7 @@
     return {
       ...base({ name: o.name, level: o.level, concentration: true, text: o.text }),
       ...wallArea({ range: 120, auto: 20, shapes: o.shapes }),
+      sections: o.sections,
       tags: ["spell", "concentration", "wall"],
       summary: () => o.summary,
       async run(battle, actor, sel) {
@@ -301,6 +324,7 @@
           await caughtSave(battle, actor, this, sel, { ability: "dex", damage: `${o.damage.dice + up * 2}d${o.damage.die}`, type: o.damage.type });
         }
         const e = raiseWall(battle, actor, cells, o.name, !!o.force);
+        if (o.sections) breakableSections(battle, actor, e, o.sections(battle, actor, this, sel));
         battle.startConcentration(actor, o.name, [{ target: actor, effect: e }]);
       },
 
@@ -351,12 +375,31 @@
     solidWall({
       name: "Wall of Stone", level: 5, summary: "a stone wall of ten 10-ft panels",
       shapes: [PANELS, { id: "thin", kind: "panels", name: "Ten 10 × 20-ft panels, 3 inches thick", squares: 40 }],
-      text: "Concentration. A nonmagical wall of solid stone appears within 120 ft: ten 10-foot panels, 6 inches thick, each touching at least one other (or ten 10 × 20-ft panels, 3 inches thick). You place it square by square, so it can bend, close off a corridor or box someone in. Creatures in the way are pushed aside. It blocks movement, sight and attacks while the spell lasts. (Panels can't be broken, bridges and ramps aren't drawn, and the wall doesn't become permanent.)"
+
+      sections(battle, actor, action, sel) {
+        const thin = sel.wall?.shape === "thin";
+        return { per: thin ? 4 : 2, ac: 15, hp: thin ? 90 : 180, immune: ["poison", "psychic"], text: `a stone panel (${thin ? "3" : "6"} inches thick)` };
+      },
+      text: "Concentration. A nonmagical wall of solid stone appears within 120 ft: ten 10-foot panels, 6 inches thick, each touching at least one other (or ten 10 × 20-ft panels, 3 inches thick). You place it square by square, so it can bend, close off a corridor or box someone in. Creatures in the way are pushed aside. It blocks movement, sight and attacks while the spell lasts. Each panel is an object you can attack or catch in an area: AC 15, 180 Hit Points (90 for the thin panels), Immunity to Poison and Psychic damage; at 0 HP it's gone. (Bridges and ramps aren't drawn, and the wall doesn't become permanent.)"
     }),
     solidWall({
       name: "Wall of Ice", level: 6, summary: "an ice wall or dome, 10d6 Cold", damage: { dice: 10, die: 6, type: "cold" },
       shapes: [PANELS, DOME, SMALL_DOME],
-      text: "Concentration. A wall of ice appears within 120 ft: a dome or globe up to 10 ft in radius, or ten 10-foot panels 1 ft thick, each touching another. Creatures in its area are pushed aside and make a Dexterity save, taking 10d6 Cold damage (half on a success). +2d6 per slot level above 6. (Breaking panels and the freezing air left behind aren't simulated.)"
+
+      sections(battle, actor, action, sel) {
+        const up = Math.max(0, (sel.slotLevel || 6) - 6), dc = action.casting(actor).dc;
+        return {
+          per: 2, ac: 12, hp: 30, immune: ["cold", "poison", "psychic"], vulnerable: ["fire"], text: "a 10-foot section of ice",
+          onBreak(b, cells) {
+            b.addZone({
+              owner: actor, name: "Frigid air", cells, concentration: true, affectsAll: true, enter: true, endTurn: false,
+              damage: `${5 + up}d6`, type: "cold", save: { ability: "con", dc }, half: true
+            });
+            b.log("A sheet of frigid air hangs where the ice was.", {});
+          }
+        };
+      },
+      text: "Concentration. A wall of ice appears within 120 ft: a dome or globe up to 10 ft in radius, or ten 10-foot panels 1 ft thick, each touching another. Creatures in its area are pushed aside and make a Dexterity save, taking 10d6 Cold damage (half on a success). Each 10-foot section (two squares) is an object you can attack or catch in an area: AC 12, 30 Hit Points, Immunity to Cold, Poison and Psychic damage, Vulnerability to Fire damage. A destroyed section leaves a sheet of frigid air: a creature moving through it for the first time on a turn makes a Constitution save, taking 5d6 Cold damage (half on a success). +2d6 (and +1d6 for the frigid air) per slot level above 6."
     }),
     solidWall({
       name: "Wall of Force", level: 5, summary: "an invisible wall nothing gets through", force: true,

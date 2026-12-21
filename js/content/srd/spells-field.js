@@ -226,13 +226,64 @@
   }
 
   const LAYERS = [
-    { colour: "Red", type: "fire" }, { colour: "Orange", type: "acid" }, { colour: "Yellow", type: "lightning" },
-    { colour: "Green", type: "poison" }, { colour: "Blue", type: "cold" },
-    { colour: "Indigo", effect: "restrained", ends: "con" }, { colour: "Violet", effect: "blinded", ends: "wis" }
+    { colour: "Red", type: "fire", breaks: { type: "cold", min: 25 } }, { colour: "Orange", type: "acid", breaks: "wind" },
+    { colour: "Yellow", type: "lightning", breaks: { type: "force", min: 60 } },
+    { colour: "Green", type: "poison", breaks: "passwall" }, { colour: "Blue", type: "cold", breaks: { type: "fire", min: 25 } },
+    { colour: "Indigo", effect: "restrained", ends: "con", breaks: "daylight" }, { colour: "Violet", effect: "blinded", ends: "wis", breaks: "dispel" }
   ];
-  async function throughPrism(battle, owner, t, dc) {
+  const HOW = { wind: "a strong wind", passwall: "Passwall", daylight: "Daylight's sunlight", dispel: "Dispel Magic" };
+
+  const standing = z => LAYERS.filter(L => !z.prism.gone.includes(L.colour));
+  const prismWalls = battle => battle.zones.filter(z => z.prism);
+  const topLayer = z => standing(z)[0];
+
+  function breakLayer(battle, z, by, how) {
+    const L = topLayer(z);
+    if (!L) return;
+    z.prism.gone.push(L.colour);
+    battle.log(`${how ? cap1(how) + " destroys" : "Destroyed:"} the ${L.colour.toLowerCase()} layer of the Prismatic Wall${standing(z).length ? "" : ", the last one: the wall is gone"}.`, by ? { actor: by } : {});
+    if (!standing(z).length) {
+      battle.removeZone(z);
+      for (const g of battle.zones.filter(x => x.prismGlareOf === z.id)) battle.removeZone(g);
+      if (z.prism.obj) Arena.Objects.removeSpellObject(battle, z.prism.obj);
+    } else if (topLayer(z).breaks === "daylight") daylightOn(battle, z);
+    battle.changed();
+  }
+  const cap1 = t => t[0].toUpperCase() + t.slice(1);
+
+  function daylightOn(battle, z) {
+    if (topLayer(z)?.breaks !== "daylight") return;
+    const lit = battle.zones.find(d => d.sunlight && d.name === "Daylight" && (() => { const c = battle.zoneCenter(d); return c && z.cells.some(k => G().distanceFt({ x: c.x, y: c.y, size: 1 }, { x: k.x, y: k.y, size: 1 }) <= 60); })());
+    if (lit) breakLayer(battle, z, battle.byId(lit.ownerId), HOW.daylight);
+  }
+
+  function prismDamage(battle, z, parts, by) {
+    let broke = 0;
+    for (let L = topLayer(z); L && typeof L.breaks === "object" && (parts[L.breaks.type] || 0) >= L.breaks.min; L = topLayer(z)) {
+      const amount = parts[L.breaks.type];
+      breakLayer(battle, z, by, `${amount} ${L.breaks.type} damage`);
+      broke++;
+    }
+    if (!broke && Object.values(parts).some(v => v > 0)) {
+      const L = topLayer(z);
+      battle.log(`The Prismatic Wall's ${L.colour.toLowerCase()} layer is unharmed${typeof L.breaks === "object" ? ` (it takes at least ${L.breaks.min} ${L.breaks.type} damage)` : ` (only ${HOW[L.breaks]} destroys it)`}.`, by ? { actor: by } : {});
+    }
+    return broke;
+  }
+
+  function prismAt(battle, cells, how) {
+    return prismWalls(battle).filter(z => topLayer(z)?.breaks === how && z.cells.some(k => cells.some(c => c.x === k.x && c.y === k.y)));
+  }
+  Arena.PrismaticWall = {
+    LAYERS, standing, topLayer, breakLayer,
+    blow(battle, cells, by) { for (const z of prismAt(battle, cells, "wind")) breakLayer(battle, z, by, HOW.wind); },
+    daylight(battle) { for (const z of prismWalls(battle)) daylightOn(battle, z); },
+    at: (battle, p) => prismWalls(battle).find(z => z.cells.some(k => k.x === p.x && k.y === p.y)) || null
+  };
+
+  async function throughPrism(battle, owner, t, dc, zone) {
     battle.log(`${t.name} passes through the Prismatic Wall.`, { actor: t });
-    for (const L of LAYERS) {
+    for (const L of zone ? standing(zone) : LAYERS) {
       if (t.dead) return;
       const s = await battle.savingThrow(t, "dex", dc, { label: `Prismatic Wall (${L.colour})`, by: owner });
       if (L.type) {
@@ -464,15 +515,28 @@
         const inWay = battle.combatants.find(c => !c.dead && cells.some(k => battle.covers(c, k.x, k.y)));
         if (inWay) { battle.log(`${actor.name}'s Prismatic Wall would pass through ${inWay.name}'s space, and the spell fails.`, { actor }); return; }
         battle.log(`${actor.name} casts Prismatic Wall.`, { actor });
-        battle.addZone({
-          owner: actor, name: "Prismatic Wall", cells, affectsAll: true, enter: true, endTurn: false, obscures: "heavy", blocksMissiles: true,
-          async onHit(b, t, zone) { if (b.hostile(actor, t)) await throughPrism(b, actor, t, dc); }
+        const wall = battle.addZone({
+          owner: actor, name: "Prismatic Wall", cells, affectsAll: true, enter: true, endTurn: false, obscures: "heavy",
+          async onHit(b, t, zone) { if (b.hostile(actor, t)) await throughPrism(b, actor, t, dc, zone); },
+
+          blocksMissiles(opts) { const left = standing(wall).map(L => L.colour); return opts.magical ? left.includes("Orange") : left.includes("Red"); },
+          blocksSpellsThrough: () => standing(wall).some(L => L.colour === "Indigo"),
+
+          onDispel(b, by) { if (topLayer(wall)?.breaks === "dispel") { breakLayer(b, wall, by, HOW.dispel); return true; } b.log(`Dispel Magic can't touch the Prismatic Wall's ${topLayer(wall).colour.toLowerCase()} layer.`, { actor: by }); return true; },
+          prism: { gone: [], obj: null }
+        });
+
+        wall.prism.obj = Arena.Objects.addSpellObject(battle, {
+          name: "Prismatic Wall", cells, ac: 10, hp: 7, maxHp: 7, noHp: true, owner: actor.id,
+          get text() { return `layers left: ${standing(wall).map(L => L.colour).join(", ")}; destroyed outer layer first`; },
+          absorb: (b, o, parts, by) => prismDamage(b, wall, parts, by)
         });
 
         const near = [];
         for (let y = 0; y < battle.grid.height; y++) for (let x = 0; x < battle.grid.width; x++) if (cells.some(k => G().distanceFt({ x, y, size: 1 }, { x: k.x, y: k.y, size: 1 }) <= 20)) near.push({ x, y });
         battle.addZone({
-          owner: actor, name: "Prismatic Wall (glare)", cells: near, affectsAll: true, enter: true, startTurn: true, endTurn: false,
+          owner: actor, name: "Prismatic Wall (glare)", cells: near, affectsAll: true, enter: true, startTurn: true, endTurn: false, prismGlareOf: wall.id,
+          noDispel: true,
           async onHit(b, t) {
             if (!b.hostile(actor, t) || t.effects.some(x => x.key === "blinded" && x.data?.glare) || Arena.Vision.isBlinded(t) || !cells.some(k => G().lineOfSight(b.grid, t, { x: k.x, y: k.y, z: 0, size: 1 }))) return;
             const s = await b.savingThrow(t, "con", dc, { label: "Prismatic Wall", by: actor, against: "blinded" });
@@ -534,6 +598,9 @@
       tags: ["spell"],
       target: { type: "point", range: 30 },
       validPoint(battle, actor, p) {
+
+        const prism = Arena.PrismaticWall.at(battle, p);
+        if (prism) return Arena.PrismaticWall.topLayer(prism)?.breaks !== "passwall" ? `Only the Prismatic Wall's green layer gives way to Passwall` : G().distanceFt(actor, { x: p.x, y: p.y, size: 1 }) <= 30 ? true : "Out of range";
         if (!battle.grid.isWall(p.x, p.y)) return "Pick a wall square";
         return G().distanceFt(actor, { x: p.x, y: p.y, size: 1 }) <= 30 ? true : "Out of range";
       },
@@ -545,6 +612,8 @@
       },
       summary: () => "A 20-ft tunnel through a wall",
       async run(battle, actor, sel) {
+        const prism = Arena.PrismaticWall.at(battle, sel.point);
+        if (prism) { battle.log(`${actor.name} casts Passwall at the Prismatic Wall.`, { actor }); Arena.PrismaticWall.breakLayer(battle, prism, actor, "Passwall"); return; }
         const cells = this.passage(battle, actor, sel.point);
         for (const c of cells) battle.grid.tiles[c.y * battle.grid.width + c.x] = "floor";
         battle.changed();

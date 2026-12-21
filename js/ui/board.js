@@ -451,7 +451,7 @@
       if (Arena.Objects.canStrike(m.action) && m.action.target.type === "creature") {
         const O = Arena.Objects;
         for (const d of g.doors?.values() || []) if (O.validStrike(app.battle, c, m.action, d) === true) add(d.x, d.y, REACH);
-        eachIn(near(range), (x, y) => { const p = g.get(x, y) === "low" ? O.propAt(g, x, y) : g.looks || g.lights ? O.objectAt(g, x, y) : null; if (p && p.kind !== "door" && p.kind !== "portcullis" && p.kind !== "siege" && !app.battle.creatureAt(x, y) && O.validStrike(app.battle, c, m.action, p) === true) add(x, y, REACH); });
+        eachIn(near(range), (x, y) => { const p = g.get(x, y) === "low" ? O.propAt(g, x, y) : g.looks || g.lights || g.spellObjects?.size ? O.objectAt(g, x, y) : null; if (p && p.kind !== "door" && p.kind !== "portcullis" && p.kind !== "siege" && !app.battle.creatureAt(x, y) && O.validStrike(app.battle, c, m.action, p) === true) add(x, y, REACH); });
         for (const w of g.siege || []) if (O.validStrike(app.battle, c, m.action, w) === true) for (const p of G.footprint(w.x, w.y, w.size)) if (!app.battle.creatureAt(p.x, p.y)) add(p.x, p.y, REACH);
       }
     }
@@ -1656,7 +1656,7 @@
     } else if (!t && hc && (app.grid.doorAt(hc.x, hc.y) || app.grid.siegeAt(hc.x, hc.y) || ((app.phase === "setup" || app.mode) && (Arena.Objects.propAt(app.grid, hc.x, hc.y) || Arena.Objects.objectAt(app.grid, hc.x, hc.y))))) {
 
       const O = Arena.Objects, d = O.objectAt(app.grid, hc.x, hc.y), st = O.stats(d);
-      html = `<div class="tt-name">${esc(st.name)}</div><div class="tt-stats">${esc(O.stateText(d, app.grid))} · AC ${st.ac} · HP ${st.hp}/${st.maxHp}</div>`;
+      html = `<div class="tt-name">${esc(st.name)}</div><div class="tt-stats">${esc(O.stateText(d, app.grid))} · AC ${st.ac}${d.noHp ? "" : ` · HP ${st.hp}/${st.maxHp}`}</div>`;
       if (app.phase === "battle" && actor && app.mode && O.canStrike(app.mode.action)) {
         const ok = O.validStrike(app.battle, actor, app.mode.action, d);
         html += ok === true ? `<div class="tt-odds"><b>${Math.round(100 * Arena.Dice.chanceToMeet({ bonus: app.mode.action.attackBonus(actor), needed: st.ac, isAttack: true }))}%</b> to hit · ${esc(app.mode.action.damageExpr(actor))} damage</div>` : `<div class="tt-bad">${esc(ok)}</div>`;

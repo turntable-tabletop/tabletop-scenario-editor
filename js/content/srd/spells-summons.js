@@ -7,6 +7,7 @@
 (function () {
   "use strict";
   const D = () => Arena.Dice, R = () => Arena.Rules;
+  const G = () => Arena.Geometry;
   const W = o => Arena.Actions.weapon(o);
   const { saveSpell, base, inRange } = Arena.Spells.builders;
   const cap = s => s[0].toUpperCase() + s.slice(1);
@@ -59,8 +60,13 @@
     },
     arcaneHand: {
       name: "Arcane Hand", tone: "good",
-      text: "A Bonus Action moves the hand up to 60 feet and makes it punch, push or grab.",
-      grantsActions: (e) => handActions(e)
+      text: "A Bonus Action moves the hand up to 60 feet and makes it punch, push, grab or shield you. The hand is an object (AC 20, Hit Points equal to your Hit Point maximum): when it's destroyed, the spell ends.",
+      grantsActions: (e) => handActions(e),
+      onRemove(battle, c, e) {
+        if (e.data.obj) Arena.Objects.removeSpellObject(battle, e.data.obj);
+        const z = battle.zones.find(x => x.id === e.data.zoneId);
+        if (z) battle.removeZone(z);
+      }
     },
     handGrasp: {
       name: "Grasped", tone: "bad", speedZero: true, condition: true, conditionKey: "grappled",
@@ -256,9 +262,31 @@
     };
   }
 
+  function handSpot(battle, t, d) {
+    const g = battle.grid, ts = t.size || 1;
+    let best = null, bs = Infinity;
+    for (let y = t.y - 2; y <= t.y + ts; y++) for (let x = t.x - 2; x <= t.x + ts; x++) {
+      const cells = G().footprint(x, y, 2);
+      if (cells.some(c => !g.inBounds(c.x, c.y) || g.isWall(c.x, c.y) || G().covers(t, c.x, c.y))) continue;
+      if (G().distanceFt({ x, y, size: 2 }, t) > 5) continue;
+      const score = (cells.some(c => battle.creatureAt(c.x, c.y)) ? 1000 : 0) + G().distanceFt({ x, y, size: 2 }, { x: d.pos.x, y: d.pos.y, size: 2 });
+      if (score < bs) { bs = score; best = { x, y }; }
+    }
+    return best || { x: t.x, y: t.y };
+  }
+
+  function placeHand(battle, d, pos, interpose = false) {
+    d.pos = { x: pos.x, y: pos.y };
+    d.interpose = interpose;
+    const cells = G().footprint(pos.x, pos.y, 2).filter(c => battle.grid.inBounds(c.x, c.y));
+    if (d.obj) Arena.Objects.moveSpellObject(battle, d.obj, cells);
+    const z = battle.zones.find(x => x.id === d.zoneId);
+    if (z) { z.cells = cells; z.slows = interpose; z.cover = interpose ? 2 : 0; }
+    battle.changed();
+  }
   function handActions(e) {
     const d = e.data;
-    const near = (b, t) => b.distance({ x: d.pos.x, y: d.pos.y, size: 1 }, t) <= 65;
+    const near = (b, t) => b.distance({ x: d.pos.x, y: d.pos.y, size: 2 }, t) <= 65;
     const held = b => b.combatants.find(c => !c.dead && c.effects.some(x => x.key === "handGrasp" && x.sourceId === e.sourceId));
     return [
       {
@@ -285,20 +313,36 @@
         validTarget: (b, a, t) => near(b, t) ? true : "Too far from the hand",
         async run(battle, actor, sel) {
           const t = sel.targets[0];
-          d.pos = { x: t.x, y: t.y };
+          placeHand(battle, d, handSpot(battle, t, d));
           const s = await battle.savingThrow(t, "str", d.dc, { label: "Forceful Hand", by: actor });
-          if (!s.success) await battle.push(actor, t, d.push);
+          if (!s.success) { await battle.push(actor, t, d.push); placeHand(battle, d, handSpot(battle, t, d)); }
+        },
+        estimate: () => 0
+      },
+      {
+
+        id: "hand-interpose", name: "Arcane Hand: Interposing Hand", cost: "bonus", tags: ["spell-sustain"],
+        target: { type: "point", range: 300 },
+        text: "Move the hand to a spot up to 60 feet away: it gives you Half Cover against attacks and other effects that come from its space or pass through it, and its space is Difficult Terrain for your enemies.",
+        validPoint(b, a, p) {
+          const cells = G().footprint(p.x, p.y, 2);
+          if (cells.some(c => !b.grid.inBounds(c.x, c.y) || b.grid.isWall(c.x, c.y))) return "The hand doesn't fit there";
+          return G().distanceFt({ x: p.x, y: p.y, size: 2 }, { x: d.pos.x, y: d.pos.y, size: 2 }) <= 60 ? true : "More than 60 feet from the hand";
+        },
+        async run(battle, actor, sel) {
+          placeHand(battle, d, sel.point, true);
+          battle.log(`${actor.name}'s Arcane Hand moves to shield ${actor.name}.`, { actor });
         },
         estimate: () => 0
       }
     ];
   }
   async function handFist(battle, actor, t, d) {
-    d.pos = { x: t.x, y: t.y };
+    placeHand(battle, d, handSpot(battle, t, d));
     await battle.attack({ attacker: actor, target: t, source: { name: "Clenched Fist", tags: ["spell"] }, mode: "melee", bonus: d.attack, damage: d.fist, damageType: "force", isSpell: true });
   }
   async function handGrasp(battle, actor, t, d) {
-    d.pos = { x: t.x, y: t.y };
+    placeHand(battle, d, handSpot(battle, t, d));
     const mine = t.effects.find(x => x.key === "handGrasp" && x.sourceId === actor.id);
     if (mine) {
       const r = D().roll(d.crush);
@@ -409,7 +453,7 @@
       perRound: (actor, slot) => Math.max(...animateMixes(actor).map(m => animateDamage(actor, slot, m)))
     }),
     {
-      ...base({ name: "Arcane Hand", level: 5, concentration: true, text: "Concentration. A Large hand of force appears within 120 ft. When you cast it, and as a Bonus Action on later turns, move it up to 60 ft and: punch (melee spell attack, 5d8 Force, +2d8 per slot level above 5th), shove (Strength save or pushed 5 ft + 5 × your spellcasting modifier), or grab a creature (Dexterity save or Grappled; while held, crush it for 4d6 + your modifier Bludgeoning, +2d6 per level above 5th). (The hand's own AC and hit points, and the Interposing Hand, aren't simulated.)" }),
+      ...base({ name: "Arcane Hand", level: 5, concentration: true, text: "Concentration. A Large hand of force appears within 120 ft. When you cast it, and as a Bonus Action on later turns, move it up to 60 ft and: punch (melee spell attack, 5d8 Force, +2d8 per slot level above 5th), shove (Strength save or pushed 5 ft + 5 × your spellcasting modifier), or grab a creature (Dexterity save or Grappled; while held, crush it for 4d6 + your modifier Bludgeoning, +2d6 per level above 5th). Or interpose it: Half Cover for you against attacks and effects from its space or through it, and its space is Difficult Terrain for your enemies. The hand is an object with AC 20 and Hit Points equal to your Hit Point maximum: if it's destroyed, the spell ends." }),
       target: { type: "creature", who: "enemy", range: 125 },
       tags: ["spell", "concentration", "attack", "melee"],
       damageType: "force", attackMode: "melee",
@@ -419,11 +463,19 @@
       validTarget: (battle, actor, t, from) => inRange(battle, actor, t, 125, from),
       async run(battle, actor, sel) {
         const slot = sel.slotLevel || 5, c = this.casting(actor), t = sel.targets[0];
-        const d = { attack: c.attack, dc: c.dc, fist: this.damageExpr(actor, slot), crush: `${4 + 2 * (slot - 5)}d6+${c.mod}`, push: 5 + 5 * Math.max(0, c.mod), pos: { x: t.x, y: t.y } };
+        const d = { attack: c.attack, dc: c.dc, fist: this.damageExpr(actor, slot), crush: `${4 + 2 * (slot - 5)}d6+${c.mod}`, push: 5 + 5 * Math.max(0, c.mod), pos: { x: actor.x, y: actor.y } };
         battle.endConcentration(actor, "switching to Arcane Hand");
         const e = battle.addEffect(actor, "arcaneHand", { source: actor, data: d });
         battle.startConcentration(actor, "Arcane Hand", [{ target: actor, effect: e }]);
         battle.log(`${actor.name} casts Arcane Hand.`, { actor });
+
+        const hp = actor.maxHp;
+        d.zoneId = battle.addZone({ owner: actor, name: "Arcane Hand", cells: [], enter: false, endTurn: false, slows: false, cover: 0, coverFor: actor.id }).id;
+        d.obj = Arena.Objects.addSpellObject(battle, {
+          name: `${actor.name}'s Arcane Hand`, cells: [{ x: actor.x, y: actor.y }], size: 2, ac: 20, hp, maxHp: hp, owner: actor.id,
+          text: "a Large hand of force (it doesn't fill its space)",
+          onBreak(b) { const o = b.byId(actor.id); if (o?.concentration?.spell?.name === "Arcane Hand") b.endConcentration(o, "the hand is destroyed"); }
+        });
         await handFist(battle, actor, t, d);
       },
       estimate(battle, actor, sel) { return actor.concentration ? 0 : battle.previewAttack(actor, sel.targets[0], this, actor, sel.slotLevel).expectedDamage * 2.5; }

@@ -82,14 +82,35 @@
 
   const lightAt = (grid, x, y) => { const l = Arena.Lights?.at(grid, x, y); return l?.hp ? l : null; };
 
-  const objectAt = (grid, x, y) => grid.doorAt(x, y) || propAt(grid, x, y) || grid.siegeAt?.(x, y) || bridgeAt(grid, x, y) || lightAt(grid, x, y) || null;
+  const spellAt = (grid, x, y) => grid.spellObjects?.get(y * grid.width + x) || null;
+  function addSpellObject(battle, o) {
+    const g = battle.grid;
+    Object.assign(o, { kind: "spell", x: o.cells[0].x, y: o.cells[0].y, size: o.size || 1, open: true });
+    g.spellObjects = g.spellObjects || new Map();
+    for (const c of o.cells) g.spellObjects.set(c.y * g.width + c.x, o);
+    changed(battle);
+    return o;
+  }
+  function removeSpellObject(battle, o) {
+    const g = battle.grid;
+    if (!g.spellObjects) return;
+    for (const [i, v] of [...g.spellObjects]) if (v === o) g.spellObjects.delete(i);
+    changed(battle);
+  }
+  function moveSpellObject(battle, o, cells) {
+    removeSpellObject(battle, o);
+    o.cells = cells;
+    addSpellObject(battle, o);
+  }
 
-  const name = d => d.kind === "light" ? Arena.Lights.name(d) : d.kind === "bridge" ? d.name : d.kind === "siege" ? Arena.Siege.name(d) : d.kind === "prop" ? d.name : d.kind === "portcullis" ? GATES[d.material].name : MATERIALS[d.material].name;
+  const objectAt = (grid, x, y) => spellAt(grid, x, y) || grid.doorAt(x, y) || propAt(grid, x, y) || grid.siegeAt?.(x, y) || bridgeAt(grid, x, y) || lightAt(grid, x, y) || null;
+
+  const name = d => d.kind === "spell" ? d.name : d.kind === "light" ? Arena.Lights.name(d) : d.kind === "bridge" ? d.name : d.kind === "siege" ? Arena.Siege.name(d) : d.kind === "prop" ? d.name : d.kind === "portcullis" ? GATES[d.material].name : MATERIALS[d.material].name;
   const arcane = d => !!d.arcaneLock && !d.suppressed;
   const pseudo = d => ({ x: d.x, y: d.y, z: 0, size: d.size || 1, name: name(d).toLowerCase() });
 
   function stats(d) {
-    if (d.kind === "prop" || d.kind === "bridge") return { name: d.name, ac: d.ac, hp: d.hp, maxHp: d.maxHp };
+    if (d.kind === "prop" || d.kind === "bridge" || d.kind === "spell") return { name: d.name, ac: d.ac, hp: d.hp, maxHp: d.maxHp };
     if (d.kind === "light") return { name: name(d), ac: Arena.Lights.TYPES[d.type].ac, hp: d.hp, maxHp: d.maxHp };
     if (d.kind === "siege") return { name: name(d), ac: Arena.Siege.TYPES[d.type].ac, hp: d.hp, maxHp: d.maxHp };
     if (d.kind === "portcullis") { const m = GATES[d.material]; return { name: m.name, ac: m.ac, hp: d.hp, maxHp: d.maxHp, liftDc: m.dc }; }
@@ -99,6 +120,7 @@
 
   function stateText(d, grid) {
     if (d.kind === "prop") return "low wall: difficult terrain, Half Cover";
+    if (d.kind === "spell") return d.text || "made by a spell";
     if (d.kind === "bridge") return `bridge over ${underBridge(grid, d.x, d.y) === "water" ? "water" : "a pit"}`;
     if (d.kind === "light") return d.lit ? "lit" : "out";
     if (d.kind === "siege") return `siege weapon, ${Arena.Siege.stateText(d)}`;
@@ -159,15 +181,19 @@
 
   function damage(battle, d, parts, { by = null, detail = "" } = {}) {
     const g = battle.grid;
-    const there = { siege: () => g.siege?.includes(d), prop: () => propAt(g, d.x, d.y), bridge: () => bridgeAt(g, d.x, d.y), light: () => lightAt(g, d.x, d.y) === d }[d.kind];
+    const there = { spell: () => spellAt(g, d.x, d.y) === d, siege: () => g.siege?.includes(d), prop: () => propAt(g, d.x, d.y), bridge: () => bridgeAt(g, d.x, d.y), light: () => lightAt(g, d.x, d.y) === d }[d.kind];
     if (there ? !there() : !g.doorAt(d.x, d.y)) return 0;
     let total = 0;
-    const immune = [];
+    const immune = [], vuln = [];
+    if (d.kind === "spell" && d.absorb) return d.absorb(battle, d, parts, by, detail);
     for (const [type, amount] of Object.entries(parts)) {
       if (!(amount > 0)) continue;
-      if (IMMUNE.includes(type)) { immune.push(type); continue; }
+      if ((d.immune || IMMUNE).includes(type)) { immune.push(type); continue; }
+
+      if (d.vulnerable?.includes(type)) { vuln.push(type); total += amount * 2; continue; }
       total += amount;
     }
+    if (vuln.length) detail = `${detail ? detail + "; " : ""}Vulnerable to ${vuln.join(" and ")}: doubled`;
     if (immune.length && !total) { battle.log(`The ${name(d).toLowerCase()} is immune to ${immune.join(" and ")} damage.`, by ? { actor: by } : {}); return 0; }
     if (!total) return 0;
     d.hp = Math.max(0, d.hp - total);
@@ -185,6 +211,7 @@
       }
     }
     if (d.hp <= 0 && d.kind === "light") g.removeLight(d.x, d.y);
+    if (d.hp <= 0 && d.kind === "spell") removeSpellObject(battle, d);
     if (d.hp <= 0 && d.kind === "siege") {
 
       g.removeSiege(d);
@@ -194,9 +221,11 @@
       if (d.kind === "door" || d.kind === "portcullis") g.removeDoor(d.x, d.y);
       if (d.kind === "bridge") battle.log(`The ${name(d).toLowerCase()} takes ${total} damage and gives way!`, { ...(by ? { actor: by } : {}), detail });
       else if (d.kind === "light") battle.log(`The ${name(d).toLowerCase()} takes ${total} damage and shatters: its light goes out.`, { ...(by ? { actor: by } : {}), detail });
+      else if (d.kind === "spell") battle.log(`The ${name(d)} takes ${total} damage and is destroyed!`, { ...(by ? { actor: by } : {}), detail });
       else battle.log(`The ${name(d).toLowerCase()} takes ${total} damage and is smashed to pieces!`, { ...(by ? { actor: by } : {}), detail });
-    } else battle.log(`The ${name(d).toLowerCase()} takes ${total} damage (${d.hp}/${d.maxHp} HP left).`, { ...(by ? { actor: by } : {}), detail });
+    } else battle.log(`The ${d.kind === "spell" ? name(d) : name(d).toLowerCase()} takes ${total} damage (${d.hp}/${d.maxHp} HP left).`, { ...(by ? { actor: by } : {}), detail });
     changed(battle);
+    if (d.hp <= 0 && d.kind === "spell") d.onBreak?.(battle, d, by);
     return total;
   }
 
@@ -208,7 +237,14 @@
 
   function validStrike(battle, actor, action, d, from = actor) {
     if (!canStrike(action)) return "Can't be aimed at a door";
-    return action.validTarget ? action.validTarget(battle, actor, pseudo(d), from) : true;
+    if (!action.validTarget) return true;
+
+    if (d.kind === "spell" && d.cells.length > 1 && !(d.size > 1)) {
+      let why = null;
+      for (const c of d.cells) { const ok = action.validTarget(battle, actor, { ...pseudo(d), x: c.x, y: c.y }, from); if (ok === true) return true; why = why || ok; }
+      return why;
+    }
+    return action.validTarget(battle, actor, pseudo(d), from);
   }
 
   async function strike(battle, actor, action, d, sel = {}) {
@@ -241,6 +277,7 @@
     const g = battle.grid;
     if (!action.areaCells || !sel.point && !["cone", "line", "cube", "none"].includes(action.target?.type)) return;
     const reach = (action.target?.size || 0) + (action.target?.range || 0) + 10;
+    areaDamageSpellObjects(battle, action, actor, sel, parts, reach);
     areaDamageProps(battle, action, actor, sel, parts);
     if (!g.doors?.size) return;
     const near = [...g.doors.values()].filter(d => G().distanceFt(actor, pseudo(d)) <= reach + 10 || (sel.point && G().distanceFt({ ...sel.point, size: 1 }, pseudo(d)) <= reach));
@@ -251,6 +288,19 @@
       try { cells = action.areaCells(battle, actor, sel.point, actor) || []; } finally { d.open = was; }
       if (cells.some(c => c.x === d.x && c.y === d.y)) damage(battle, d, parts, { by: actor, detail: `${action.name}: objects fail the save` });
     }
+  }
+
+  function areaDamageSpellObjects(battle, action, actor, sel, parts, reach) {
+    const g = battle.grid;
+    if (!g.spellObjects?.size) return;
+    const objs = [...new Set(g.spellObjects.values())].filter(o => o.cells.some(k => G().distanceFt(actor, { x: k.x, y: k.y, size: 1 }) <= reach + 10 || (sel.point && G().distanceFt({ ...sel.point, size: 1 }, { x: k.x, y: k.y, size: 1 }) <= reach)));
+    if (!objs.length) return;
+    const lifted = [];
+    for (const o of objs) if (o.solid) for (const k of o.cells) { const i = k.y * g.width + k.x; if (g.tiles[i] === "wall") { lifted.push(i); g.tiles[i] = "floor"; } }
+    let cells;
+    try { cells = action.areaCells(battle, actor, sel.point, actor) || []; } catch (e) { cells = []; } finally { for (const i of lifted) g.tiles[i] = "wall"; }
+    const hit = new Set(cells.map(c => spellAt(g, c.x, c.y)).filter(o => o && objs.includes(o)));
+    for (const o of hit) damage(battle, o, parts, { by: actor, detail: `${action.name}: objects fail the save` });
   }
 
   function areaDamageProps(battle, action, actor, sel, parts) {
@@ -466,7 +516,7 @@
   }
 
   Arena.Objects = {
-    MATERIALS, LOCKS, GATES, PROPS, BRIDGES, IMMUNE, ACTIONS, door, portcullis, propAt, bridgeAt, underBridge, resolveCollapses, objectAt, name, stats, stateText, axis, sideOf, sideName,
+    MATERIALS, LOCKS, GATES, PROPS, BRIDGES, IMMUNE, ACTIONS, door, portcullis, propAt, bridgeAt, spellAt, addSpellObject, moveSpellObject, removeSpellObject, underBridge, resolveCollapses, objectAt, name, stats, stateText, axis, sideOf, sideName,
     canOpen, opensOnTheWay, openOnTheWay, setOpen, shutTo, handles, reaches, occupied,
     damage, canStrike, validStrike, strike, areaDamage, actionsFor, aiBreakThrough, pseudo
   };

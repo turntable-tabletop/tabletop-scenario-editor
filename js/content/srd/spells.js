@@ -1386,13 +1386,17 @@
           for (const z of battle.zones) if (z.follow && z.ownerId === t.id) add(z.spell, "zones", z, t);
         }
 
-        for (const z of battle.zones) if (!(z.follow && t && z.ownerId === t.id) && battle.inZone(z, { size: 1 }, { x: p.x, y: p.y })) add(z.spell, "zones", z, null);
+        for (const z of battle.zones) if (!z.onDispel && !z.noDispel && !(z.follow && t && z.ownerId === t.id) && battle.inZone(z, { size: 1 }, { x: p.x, y: p.y })) add(z.spell, "zones", z, null);
         return [...found.values()];
       },
       validPoint(battle, actor, p, from = actor) {
         const r = inRange(battle, actor, { x: p.x, y: p.y, size: 1 }, 120, from);
         if (r !== true) return r;
-        return this.dispellables(battle, actor, p).length ? true : "No spell to dispel there";
+        return this.dispellables(battle, actor, p).length || this.selfDispelling(battle, p).length ? true : "No spell to dispel there";
+      },
+
+      selfDispelling(battle, p) {
+        return battle.zones.filter(z => typeof z.onDispel === "function" && battle.inZone(z, { size: 1 }, { x: p.x, y: p.y }));
       },
 
       candidatePoints(battle) {
@@ -1402,6 +1406,7 @@
         const slot = sel.slotLevel || 3;
         const mod = this.casting(actor).mod;
         battle.log(`${actor.name} casts Dispel Magic${slot > 3 ? ` (level ${slot})` : ""}.`, { actor });
+        for (const z of this.selfDispelling(battle, sel.point)) if (battle.zones.includes(z)) await z.onDispel(battle, actor);
         for (const g of this.dispellables(battle, actor, sel.point)) {
 
           const needs = Math.max(0, ...g.effects.map(e => Arena.Effects.def(e.key).dispelSlot || 0));

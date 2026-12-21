@@ -398,6 +398,13 @@
       if (ward) return `Blocked by the ${ward.name}`;
     }
 
+    if (target !== actor && target.x !== undefined && action.tags?.includes("spell")) {
+      const walls = battle.zones.filter(z => z.cells && (typeof z.blocksSpellsThrough === "function" ? z.blocksSpellsThrough(battle) : z.blocksSpellsThrough));
+      const line = walls.length ? Arena.Geometry.cellsOnLine(from, target) : [];
+      const wall = walls.find(z => line.some(p => z.cells.some(k => k.x === p.x && k.y === p.y) && !battle.covers(target, p.x, p.y) && !battle.covers(from, p.x, p.y)));
+      if (wall) return `Spells can't be cast through the ${wall.name}`;
+    }
+
     if (target !== actor && action.tags?.includes("spell") && R().effectDefs(actor).some(x => x.def.selfSpellsOnly)) return "Only on yourself right now";
 
     if (action.castWith?.targetFilter) { const f = action.castWith.targetFilter(target); if (f !== true) return f || "Not a valid target"; }

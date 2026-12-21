@@ -1623,6 +1623,9 @@
         const line = G().cellsOnLine(point ? { x: from.x, y: from.y, size: 1 } : from, target);
         for (const z of this.zones) {
           if (!z.cover || !z.cells || z.cover <= c.bonus) continue;
+
+          if (z.coverFor && z.coverFor !== target.id) continue;
+          if (z.coverFor && z.cells.some(k => point ? k.x === from.x && k.y === from.y : G().covers(from, k.x, k.y))) { c = { bonus: z.cover, degree: z.cover >= 5 ? "three-quarters" : "half" }; continue; }
           if (line.some(p => z.cells.some(k => k.x === p.x && k.y === p.y) && !G().covers(target, p.x, p.y) && !(!point && G().covers(from, p.x, p.y)))) c = { bonus: z.cover, degree: z.cover >= 5 ? "three-quarters" : "half" };
         }
       }
@@ -1713,8 +1716,9 @@
         return { hit: false, crit: false, lost: true };
       }
 
-      if (opts.isWeapon && opts.mode === "ranged") {
-        const wall = this.zones.find(z => z.blocksMissiles && z.cells && G().cellsOnLine(attacker, target).some(p => z.cells.some(k => k.x === p.x && k.y === p.y)));
+      if (opts.mode === "ranged" && (opts.isWeapon || this.zones.some(z => typeof z.blocksMissiles === "function"))) {
+        const magical = !!(opts.isSpell || opts.source?.weapon?.magic || opts.magical);
+        const wall = this.zones.find(z => z.blocksMissiles && (typeof z.blocksMissiles === "function" ? z.blocksMissiles({ ...opts, magical }, this) : opts.isWeapon) && z.cells && G().cellsOnLine(attacker, target).some(p => z.cells.some(k => k.x === p.x && k.y === p.y)));
         if (wall) { this.log(`${attacker.name}'s shot at ${target.name} is swept away by the ${wall.name}.`, { actor: attacker }); return { hit: false, crit: false, lost: true }; }
       }
 

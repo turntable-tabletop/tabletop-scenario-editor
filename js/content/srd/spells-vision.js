@@ -139,6 +139,8 @@
         const zone = visionZone(battle, actor, sel, { name: "Daylight", radius: 0, light: { bright: 60, dim: 60 }, sunlight: true, spellLevel: 3 });
         battle.log(`${actor.name} casts Daylight.`, { actor });
         for (const z of [...battle.zones]) if (z !== zone && z.darkness && levelOf(z) <= 3 && overlap(battle, { ...zone, radius: 60 }, z)) dispelZone(battle, z, "Daylight");
+
+        Arena.PrismaticWall?.daylight(battle);
       },
       estimate(battle, actor) {
         const dark = battle.zones.some(z => z.darkness && battle.hostile(actor, battle.byId(z.ownerId) || actor));
