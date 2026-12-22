@@ -6,11 +6,17 @@
  */
 (function () {
   "use strict";
-  const R = () => Arena.Rules, D = () => Arena.Dice, G = () => Arena.Geometry;
+  const R = () => Arena.Rules, D = () => Arena.Dice, G = () => Arena.Geometry, V = () => Arena.Vision;
   const I = Arena.Items;
   const resKey = (c, name) => Object.keys(c.resources || {}).find(k => c.template.resourceNames?.[k] === name);
 
   Arena.Effects.add({
+
+    wonderRain: {
+      name: "Heavy rain (Wand of Wonder)", tone: "neutral",
+      text: "The rain the wand called up stops after 1 minute.",
+      onRemove(battle, c, e) { if (c.dead) return; const z = battle.zones.find(x => x.id === e.data.zoneId); if (z) battle.removeZone(z); }
+    },
     shackled: {
       name: "Dimensional Shackles", tone: "bad", noTeleport: true,
       text: "Bound by Dimensional Shackles: it can't teleport or use any other extradimensional movement."
@@ -59,8 +65,9 @@
       battle.log(`The wand's backlash hurts ${actor.name}.`, { actor });
       await battle.dealDamage(actor, r.total, "psychic", { detail: `Wand of Wonder: ${r.text}` });
     } else if (roll <= 40) {
-      battle.addZone({ owner: actor, name: "Heavy rain", x: point.x, y: point.y, radius: 60, obscures: "light", affectsAll: true, enter: false, endTurn: false });
-      battle.log("Heavy rain pours down around the point: Lightly Obscured.", { actor });
+      const z = battle.addZone({ owner: actor, name: "Heavy rain", x: point.x, y: point.y, radius: 60, obscures: "light", affectsAll: true, enter: false, endTurn: false });
+      battle.addEffect(actor, "wonderRain", { source: actor, data: { zoneId: z.id }, ends: battle.oneMinute(actor) });
+      battle.log("Heavy rain pours down around the point for 1 minute: Lightly Obscured.", { actor });
     } else if (roll <= 45) {
       battle.addZone({ owner: actor, name: "Cloud of butterflies", x: point.x, y: point.y, radius: 30, obscures: "heavy", affectsAll: true, enter: false, endTurn: false });
       battle.log("A cloud of oversized butterflies fills the area: Heavily Obscured.", { actor });
@@ -99,7 +106,7 @@
     } else if (roll <= 72) {
       const old = actor.size;
       battle.resize(actor, Math.max(1, old - 1));
-      battle.addEffect(actor, "reduced", { source: actor, data: { oldSize: old } });
+      battle.addEffect(actor, "reduced", { source: actor, data: { oldSize: old }, ends: battle.oneMinute(actor) });
       battle.log(`${actor.name} shrinks for 1 minute.`, { actor });
     } else if (roll <= 77) {
       const t = closest(battle, p);
@@ -108,7 +115,7 @@
       battle.log("A burst of shimmering light flares out from the wand.", { actor });
       for (const t of battle.combatants.filter(c => !c.dead && c !== actor && !R().isRemoved(c) && !c.template?.illusory && battle.distance(actor, c) <= 30)) {
         const s = await battle.savingThrow(t, "con", 15, { label: "Wand of Wonder (light)", by: actor });
-        if (!s.success) battle.addEffect(t, "blinded", { source: actor, data: { saveEnds: { ability: "con", dc: 15 } } });
+        if (!s.success) battle.addEffect(t, "blinded", { source: actor, data: { saveEnds: { ability: "con", dc: 15 } }, ends: battle.oneMinute(actor) });
       }
     } else if (roll <= 87) {
       battle.log("The wand casts Invisibility on its wielder.", { actor });
@@ -444,6 +451,7 @@
           usable: (b, a) => a._flasked?.[inst.uid] ? "The flask is full" : true,
           validTarget(b, a, t) {
             if (!OTHERWORLDLY.test(typeOf(t))) return "Only creatures from other planes";
+            if (!V().canSee(b, a, t)) return "You can't see it";
             return b.distance(a, t) <= 60 ? true : "Out of range";
           },
           async run(b, a, sel) {
@@ -485,7 +493,7 @@
           id: `elemental-compulsion-${inst.uid}`, name: "Elemental Compulsion", cost: "action", tags: ["item", "magic"],
           target: { type: "creature", who: "enemy", range: 60 },
           text: "Magic action: an Elemental within 60 ft makes a DC 18 Wisdom save or is Charmed until the start of your next turn and fights for you on its next turn.",
-          validTarget: (b, a, t) => !isElemental(t) ? "Only Elementals" : b.distance(a, t) <= 60 ? true : "Out of range",
+          validTarget: (b, a, t) => !isElemental(t) ? "Only Elementals" : !V().canSee(b, a, t) ? "You can't see it" : b.distance(a, t) <= 60 ? true : "Out of range",
           async run(b, a, sel) {
             const t = sel.targets[0];
             const s = await b.savingThrow(t, "wis", 18, { label: "Elemental Compulsion", by: a });
