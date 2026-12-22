@@ -600,7 +600,8 @@
         if (prefightConc) { errors.push(`Only one Concentration spell can be up before the fight (${prefightConc} and ${spell.name}).`); continue; }
         prefightConc = spell.name;
       }
-      const stored = spell.id === "contingency" && entry.choice ? Arena.Spells.byId[entry.choice] : null;
+
+      const stored = spell.id === "contingency" && entry.choice ? Arena.Spells.byId[entry.choice] : spell.storedSpell ? spell.storedSpell(entry.choice) : null;
       if (spell.id === "contingency" && !stored) { errors.push("Contingency: choose the spell it holds."); continue; }
       let via = null;
       const pay = (level, s = spell) => {
@@ -616,7 +617,7 @@
       };
       const slot = Math.max(spell.level, entry.slot || 0);
       if (!pay(slot)) { errors.push(`No ${Arena.Spells.ORD[slot]}-level slot left to cast ${spell.name} before the fight.`); continue; }
-      if (stored && !pay(stored.level, stored)) { errors.push(`No ${Arena.Spells.ORD[stored.level]}-level slot left for the spell held by Contingency.`); continue; }
+      if (stored && !pay(stored.level, stored)) { errors.push(`No ${Arena.Spells.ORD[stored.level]}-level slot left for the spell held by ${spell.name}.`); continue; }
       if (how.via && via !== "ritual") via = how.via;
       prefight.push({ spell: spell.id, slot, choice: entry.choice || null, ...(via ? { via } : {}) });
     }

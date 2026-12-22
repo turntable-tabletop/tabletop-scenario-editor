@@ -578,13 +578,13 @@
       estimate: () => 0
     },
     {
-      ...base({ name: "Antimagic Field", level: 8, concentration: true, text: "Concentration. A 10-foot emanation of antimagic surrounds you for up to 1 hour. No spells can be cast inside it (yours included), and spells cast from anywhere deal no damage to and put no harmful effects on creatures inside. (Suppressing spells and magic items already in effect, and summoned creatures winking out, aren't simulated.)" }),
+      ...base({ name: "Antimagic Field", level: 8, concentration: true, text: "Concentration. A 10-foot emanation of antimagic surrounds you for up to 1 hour. No spells can be cast inside it (yours included), nor Magic actions or a magic item's own actions taken there, and spells cast from anywhere deal no damage to and put no harmful effects on creatures inside. Spells already on a creature are suppressed while it's inside (they don't work, but their time runs), lasting spell areas don't reach into it, magic items' properties don't work there, and nobody teleports into or out of it." }),
       tags: ["spell", "concentration"],
       target: { type: "self" },
       summary: () => "10-ft field: no spells in or out",
       async run(battle, actor) {
         battle.startConcentration(actor, "Antimagic Field", []);
-        battle.addZone({ owner: actor, follow: true, radius: 10, name: "Antimagic Field", concentration: true, affectsAll: true, enter: false, endTurn: false, antimagic: true });
+        battle.addZone({ owner: actor, follow: true, radius: 10, name: "Antimagic Field", concentration: true, affectsAll: true, enter: false, endTurn: false, antimagic: true, noTeleportAcross: true, noPlanar: true });
         battle.log(`${actor.name} casts Antimagic Field.`, { actor });
       },
 

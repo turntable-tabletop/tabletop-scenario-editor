@@ -403,6 +403,7 @@
     async zoneHit(zone, target) {
       if (!R().isActive(target) || R().isRemoved(target) || !this.oncePerTurn(target, "zone" + zone.id)) return;
 
+      if (zone.spell && !zone.antimagic && this.inAntimagic(target)) return;
       if (zone.onHit) { await zone.onHit(this, target, zone); if (zone.once) this.removeZone(zone); return; }
       if (!zone.damage) return;
       const owner = this.byId(zone.ownerId);
@@ -852,6 +853,8 @@
       if ((action.tags?.includes("attack") || action.weapon) && R().effectDefs(actor).some(x => x.def.noAttacks)) return "Can't attack right now";
       if (this.needsVoice(action, opts) && this.voiceless(actor)) return R().effectDefs(actor).some(x => x.def.mute) ? "Can't speak right now" : this.silenced(actor) ? "Can't speak in the Silence" : "Your voice can't be heard here";
       if (action.tags?.includes("spell") && this.inAntimagic(actor)) return "No spells inside the Antimagic Field";
+
+      if (this.inAntimagic(actor) && !action.weapon && (action.itemUid || action.tags?.includes("magic"))) return "Magic doesn't work inside the Antimagic Field";
       if (actor.companionOf && !t.commanded && !["dodge", "dash", "disengage", "stand"].includes(action.id) && !action.companionFree) return "Needs a command from its owner";
 
       if (["action", "attack", "legendary"].includes(this.costOf(actor, action, opts)) && R().effectDefs(actor).some(x => x.def.noActions)) return "Can't take actions in this form";

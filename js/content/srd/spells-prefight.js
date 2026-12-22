@@ -134,6 +134,30 @@
       (s.target?.type === "self" || (["creature", "multi"].includes(s.target?.type) && s.target.who !== "enemy")));
   }
 
+  function glyphSpells(template, slot = 3) {
+    return (template?.actions || []).map(a => a.spell && Arena.Spells.byId[a.spell]).filter((s, i, all) => s && all.indexOf(s) === i && !s.notSimulated && !s.noArena && !s.smite &&
+      s.level >= 1 && s.level <= slot && (s.target?.type === "creature" || (s.target?.type === "multi" && s.target.count?.(null, s.level) === 1) || ["sphere", "square"].includes(s.target?.type)));
+  }
+
+  async function glyphCast(battle, c, spell, level, t, p) {
+    battle.log(`The Glyph of Warding releases ${spell.name}!`, { actor: c });
+    const conc = c.concentration, zonesBefore = new Set(battle.zones), touch = c._touchFrom;
+    c.concentration = null;
+    c._touchFrom = { x: p.x, y: p.y, z: 0, size: 1 };
+    battle.beginSpell(c, spell, level);
+    try {
+      const sel = ["creature", "multi"].includes(spell.target.type) ? { targets: [t], slotLevel: level, free: true, glyph: true } : { targets: [], point: { x: t.x, y: t.y }, slotLevel: level, free: true, glyph: true };
+      await spell.run(battle, c, sel);
+    } finally {
+      battle.endSpell();
+      c._touchFrom = touch;
+
+      if (c.concentration && c.concentration !== conc) for (const z of battle.zones) if (!zonesBefore.has(z)) z.concentration = false;
+      c.concentration = conc;
+      battle.changed();
+    }
+  }
+
   const ENERGY = ["acid", "cold", "fire", "lightning", "thunder"];
   const HALLOW_TYPES = ["acid", "cold", "fire", "lightning", "necrotic", "radiant", "thunder"];
   const prefightOnly = o => ({ ...base(o), tags: ["spell", "utility", "prefight"], noArena: true, target: { type: "none" }, async run() {}, ...o.extra });
@@ -153,15 +177,19 @@
       }
     }),
     prefightOnly({
-      name: "Glyph of Warding", level: 3, text: "Cast before the fight (1 hour): an explosive glyph is hidden halfway between you and the enemy. The first enemy to come within 5 feet of it sets it off: each creature within 20 feet makes a Dexterity save, 5d8 damage of a type you choose (Acid, Cold, Fire, Lightning or Thunder), half on a success. +1d8 per slot level above 3rd. (Storing a spell in the glyph isn't simulated.)",
+      name: "Glyph of Warding", level: 3, text: "Cast before the fight (1 hour): a glyph is hidden halfway between you and the enemy, and the first enemy to come within 5 feet of it sets it off. An explosive rune: each creature within 20 feet makes a Dexterity save, 5d8 damage of a type you choose (Acid, Cold, Fire, Lightning or Thunder), half on a success; +1d8 per slot level above 3rd. Or a spell glyph: you store a prepared spell up to the glyph's slot level (its slot is spent too) that targets one creature or makes a sphere or cylinder. When it goes off, the spell targets the creature that set it off (an area is centred on it); a Concentration spell lasts without your Concentration.",
       extra: {
-        prefightChoices: () => ENERGY,
+        prefightChoices: (slot, template) => [...ENERGY, ...glyphSpells(template, slot).map(s => ({ id: "spell:" + s.id, label: `Spell glyph: ${s.name}` }))],
+
+        storedSpell: choice => choice?.startsWith("spell:") ? Arena.Spells.byId[choice.slice(6)] || null : null,
         prefight(battle, c, slot, choice) {
-          const type = choice || "thunder", dc = R().casting(c, Arena.Spells.byId["glyph-of-warding"]).dc, dice = `${slot + 2}d8`;
+          const stored = choice?.startsWith("spell:") ? (c.actions.find(a => a.id === choice.slice(6)) || Arena.Spells.byId[choice.slice(6)]) : null;
+          const type = stored ? null : choice || "thunder", dc = R().casting(c, Arena.Spells.byId["glyph-of-warding"]).dc, dice = `${slot + 2}d8`;
           const p = wardSpot(battle, c);
           battle.addZone({
             owner: c, x: p.x, y: p.y, radius: 5, name: "Glyph of Warding", once: true, endTurn: false,
-            async onHit(b) {
+            async onHit(b, intruder) {
+              if (stored) { await glyphCast(b, c, stored, stored.level, intruder, p); return; }
               b.log("The Glyph of Warding explodes!", { actor: c });
               const r = D().roll(dice);
               for (const t of b.combatants.filter(t => R().isActive(t) && !R().isRemoved(t) && b.distance({ x: p.x, y: p.y, size: 1 }, t) <= 20)) {

@@ -118,8 +118,17 @@
 
   const saveBonus = (c, ab) => Math.max(abilityMod(c, ab) + (c.saves.includes(ab) ? c.prof : 0) + (c.template?.saveBonusAll || 0), c.form?.saves?.[ab] ?? -99);
 
-  const effectDefs = c => c.effects.map(e => ({ def: Arena.Effects.def(e.key), effect: e }))
-    .filter(({ def, effect }) => !def.condition || !auraImmune(c, def.conditionKey || effect.key));
+  const effectDefs = c => {
+    const out = c.effects.map(e => ({ def: Arena.Effects.def(e.key), effect: e }))
+      .filter(({ def, effect }) => !def.condition || !auraImmune(c, def.conditionKey || effect.key));
+
+    return out.some(x => x.effect.spell) && inAntimagic(c) ? out.filter(x => !x.effect.spell) : out;
+  };
+
+  function inAntimagic(c) {
+    const b = c._battle;
+    return !!b?.zones?.some(z => z.antimagic) && b.inAntimagic(c);
+  }
 
   let auraDepth = 0;
   function auraImmune(c, key) {
@@ -314,7 +323,8 @@
 
   function hookSources(c) {
     return [
-      ...c.features.map(f => ({ owner: f, effect: null })),
+
+      ...(inAntimagic(c) ? c.features.filter(f => !String(f.id || "").startsWith("item-")) : c.features).map(f => ({ owner: f, effect: null })),
       ...effectDefs(c).map(({ def, effect }) => ({ owner: def, effect }))
     ];
   }
