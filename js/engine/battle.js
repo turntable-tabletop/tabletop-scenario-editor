@@ -1223,6 +1223,8 @@
             }
           }
           if (!R().isActive(c) || this.over) return;
+
+          if (c.x !== step.x || c.y !== step.y) break;
           await this.afterStep(c, before);
           await this.resolveFalls();
           if (!R().isActive(c) || this.over || (c._fallCount || 0) !== fell0) return;
