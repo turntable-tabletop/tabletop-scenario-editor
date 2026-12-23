@@ -6,7 +6,7 @@
  */
 (function () {
   "use strict";
-  const R = () => Arena.Rules, D = () => Arena.Dice, G = () => Arena.Geometry;
+  const R = () => Arena.Rules, D = () => Arena.Dice, G = () => Arena.Geometry, V = () => Arena.Vision;
   const I = Arena.Items;
   const isType = (c, word) => new RegExp(word, "i").test(c.template?.type || "");
   const withItem = (h, id) => h.opts.source?.weapon?.item === id;
@@ -102,7 +102,8 @@
         api.action(saveSpell({
           id: `terror-${inst.uid}`, name: "Mace of Terror: wave of terror", level: 0, isSpell: false, resource: key,
           ability: "wis", condition: { key: "terrorFlee", saveEnds: true }, conditionValue: 10, area: { shape: "emanation", radius: 30 },
-          text: "Magic action, 1 charge: each creature within 30 ft makes a DC 15 Wisdom save or is Frightened for 1 minute: it spends its turns fleeing from you (Dash, no Opportunity Attacks) and repeats the save at the end of each turn."
+          filter: (t, actor, b) => b.hostile(actor, t) ? true : "Not chosen",
+          text: "Magic action, 1 charge: each creature of your choice within 30 ft makes a DC 15 Wisdom save or is Frightened for 1 minute: it spends its turns fleeing from you (Dash, no Opportunity Attacks) and repeats the save at the end of each turn."
         })).casting = fixedDc(15);
       }
     },
@@ -111,7 +112,8 @@
       compile(ctx, inst, api) {
         api.resource(7, "Wand of Fear charges");
         api.spell("command", { cost: 1, dc: 15, options: ["flee", "grovel"], label: "Command: Flee or Grovel (Wand of Fear, 1 charge)" });
-        api.spell("fear", { cost: 3, dc: 15 });
+
+        api.spell("fear", { cost: 3, dc: 15, label: "Fear, 60-foot Cone (Wand of Fear, 3 charges)", override: areaMethods({ shape: "cone", size: 60 }) });
       }
     },
     "thunderous-greatclub": {
@@ -284,7 +286,8 @@
           estimate: (b, a) => b.alliesOf(a, true).filter(o => R().isActive(o) && b.distance(a, o) <= 60).length * (b.enemiesOf(a).some(e => R().isActive(e)) ? 1.5 : 0)
         });
       },
-      initiativeMods(ctx) { ctx.advantage = true; ctx.notes.push("Rod of Alertness (Advantage)"); }
+      initiativeMods(ctx) { ctx.advantage = true; ctx.notes.push("Rod of Alertness (Advantage)"); },
+      checkMods(ctx) { if (ctx.skill === "perception") ctx.adv("Rod of Alertness"); }
     },
     "dwarven-plate": {
       arena: "full", missing: undefined, base: { kind: "armor", filter: w => ["half-plate-armor", "plate-armor"].includes(w.id) },
@@ -483,7 +486,7 @@
         const held = (b, a) => b.combatants.find(c => !c.dead && c.effects.some(e => e.key === "restrained" && e.sourceId === a.id && e.data.name === "Iron Bands"));
         api.action({ id: `iron-bands-${inst.uid}`, name: "Iron Bands", cost: "action", resource: key, tags: ["item", "ranged"], target: { type: "creature", who: "enemy", range: 60 },
           text: "Magic action: throw it at a Huge or smaller creature within 60 ft (ranged attack, Dex + Proficiency Bonus). On a hit it's Restrained until you release it (Bonus Action) or someone breaks the bands (an action, DC 20 Strength (Athletics); a creature that fails can't try again today). Once a day.",
-          validTarget: (b, a, t, from = a) => t.size > 3 ? "Too big" : b.distance({ ...a, x: from.x, y: from.y }, t) <= 60 ? true : "Out of range",
+          validTarget: (b, a, t, from = a) => t.size > 3 ? "Too big" : b.distance({ ...a, x: from.x, y: from.y }, t) > 60 ? "Out of range" : V().canSee(b, a, t, { viewerAt: from }) ? true : "You can't see it",
           attackBonus: a => R().abilityMod(a, "dex") + a.prof,
           async run(b, a, sel) {
             const t = sel.targets[0];
@@ -504,7 +507,7 @@
         const held = (b, a) => b.combatants.find(c => !c.dead && c.effects.some(e => e.key === "restrained" && e.sourceId === a.id && e.data.name === "Rope of Entanglement"));
         api.action({ id: `rope-${inst.uid}`, name: "Rope of Entanglement", cost: "action", tags: ["item"], target: { type: "creature", who: "enemy", range: 20 },
           text: "Magic action: a creature within 20 ft makes a DC 15 Dexterity save or is Restrained (it escapes with an action and a DC 15 Strength (Athletics) or Dexterity (Acrobatics) check). A Bonus Action recalls the rope.",
-          validTarget: (b, a, t, from = a) => b.distance({ ...a, x: from.x, y: from.y }, t) <= 20 ? true : "Out of range",
+          validTarget: (b, a, t, from = a) => b.distance({ ...a, x: from.x, y: from.y }, t) > 20 ? "Out of range" : V().canSee(b, a, t, { viewerAt: from }) ? true : "You can't see it",
           usable: (b, a) => held(b, a) ? "The rope already holds someone" : true,
           async run(b, a, sel) {
             const t = sel.targets[0];

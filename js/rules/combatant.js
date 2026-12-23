@@ -92,6 +92,7 @@
         if (a.label) derived.name = a.label;
         if (a.itemUid) derived.itemUid = a.itemUid;
         if (a.resource) derived.resource = a.resource;
+        if (a.override) Object.assign(derived, a.override);
         if (a.source && !a.classId) derived.sourceLabel = a.source;
         return derived;
       }
