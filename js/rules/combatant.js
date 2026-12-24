@@ -248,7 +248,8 @@
 
   const SIZE_WORDS = ["tiny", "small", "medium", "large", "huge", "gargantuan"];
   function sizeRank(c) {
-    const w = SIZE_WORDS.indexOf(String(c.template?.type || "").split(" ")[0].toLowerCase());
+
+    const w = SIZE_WORDS.indexOf(String(c.sizeWord || String(c.template?.type || "").split(" ")[0]).toLowerCase());
     const bySquares = { 1: 2, 2: 3, 3: 4, 4: 5 }[c.size || 1] ?? 2;
 
     return w >= 0 && !(bySquares > Math.max(w, 2)) ? w : bySquares;
