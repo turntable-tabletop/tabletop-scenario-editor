@@ -14,7 +14,8 @@
   Arena.Effects.add({
     candleLit: {
       name: "Candle of Invocation", tone: "good",
-      text: "The Candle of Invocation burns: Advantage on D20 Tests (attack rolls, saving throws and ability checks).",
+      text: "The Candle of Invocation burns, shedding Dim Light in a 30-foot radius: Advantage on D20 Tests (attack rolls, saving throws and ability checks).",
+      light: { bright: 0, dim: 30 },
       attackerMods(ctx) { ctx.adv("Candle of Invocation"); },
       saveMods(ctx) { ctx.adv("Candle of Invocation"); },
       checkMods(ctx) { ctx.adv("Candle of Invocation"); }
@@ -92,7 +93,7 @@
       compile(ctx, inst, api) { api.resource(3, "Cubic Gate charges"); api.spell("gate", { cost: 1 }); api.spell("plane-shift", { cost: 1 }); }
     },
     "candle-of-invocation": {
-      arena: "partial", missing: "A Cleric or Druid in its light casting level 1 spells without slots, and its Dim Light.",
+      arena: "partial", missing: "A Cleric or Druid in its light casting level 1 spells without slots, and allies in its light getting the Advantage too.",
       compile(ctx, inst, api) {
         const key = api.resource(1, "Candle of Invocation");
         api.action({
@@ -132,14 +133,19 @@
           });
           api.action({
             id: `feather-lash-${inst.uid}`, name: "Feather Token whip: lash", cost: "bonus", tags: ["item", "magic"], target: { type: "creature", who: "enemy", range: 120 },
-            text: "Bonus Action: the whip flies up to 20 ft and makes a melee spell attack (+9) against a creature within 10 ft of it: 1d6 + 5 Force damage.",
+            text: "Bonus Action: the whip makes a melee spell attack (+9) against a creature within 10 ft of it: 1d6 + 5 Force damage. After its first attack, it can fly up to 20 ft before each one.",
             usable: (b, a) => whip(a) ? true : "Throw the token first",
-            validTarget(b, a, t) { const e = whip(a); if (!e) return "No whip"; return G().distanceFt({ x: e.data.x, y: e.data.y, size: 1 }, t) <= 30 ? true : "Too far from the whip (20 ft of flight, then 10 ft)"; },
+
+            validTarget(b, a, t) { const e = whip(a); if (!e) return "No whip"; const reach = e.data.lashed ? 30 : 10; return G().distanceFt({ x: e.data.x, y: e.data.y, size: 1 }, t) <= reach ? true : e.data.lashed ? "Too far from the whip (20 ft of flight, then 10 ft)" : "More than 10 ft from the whip"; },
             async run(b, a, sel) {
               const e = whip(a), t = sel.targets[0];
               if (!e || !t) return;
-              const spot = Arena.Summons.spotNear(b, t, 1) || t;
-              e.data.x = spot.x; e.data.y = spot.y;
+              if (e.data.lashed && G().distanceFt({ x: e.data.x, y: e.data.y, size: 1 }, t) > 10) {
+                const spot = Arena.Summons.spotNear(b, t, 1) || t;
+                e.data.x = spot.x; e.data.y = spot.y;
+              }
+              e.data.lashed = true;
+              const spot = { x: e.data.x, y: e.data.y };
               await b.attack({ attacker: a, target: t, source: this, mode: "melee", bonus: 9, damage: "1d6+5", damageType: "force", isSpell: false, from: { x: spot.x, y: spot.y, size: 1 } });
             },
             estimate: (b, a, sel) => whip(a) && sel.targets?.[0] ? 8.5 * 0.6 : 0
