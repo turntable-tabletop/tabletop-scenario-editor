@@ -44,7 +44,8 @@
         "content/srd/monsters-srd.js",
         "content/srd/monsters.js",
         "content/srd/monsters-swallow.js",
-        "content/srd/monsters-shapeshift.js"
+        "content/srd/monsters-shapeshift.js",
+        "content/srd/monsters-traits.js"
       ],
       classes: [
         "content/srd/classes/fighter.js",
