@@ -236,7 +236,7 @@
         api.action({
           id: `venom-${inst.uid}`, name: "Dagger of Venom: coat the blade", cost: "bonus", resource: key, tags: ["item"], target: { type: "none" },
           text: "The next hit with it: DC 15 Constitution save or 2d10 Poison damage and Poisoned. Once per day.",
-          async run(b, a) { b.addEffect(a, "coated", { source: a, data: { poison: "dagger-of-venom", item: "dagger-of-venom" } }); b.log(`${a.name}'s dagger drips with venom.`, { actor: a }); },
+          async run(b, a) { b.addEffect(a, "coated", { source: a, ends: b.oneMinute(a), data: { poison: "dagger-of-venom", item: "dagger-of-venom" } }); b.log(`${a.name}'s dagger drips with venom.`, { actor: a }); },
           estimate: (b, a) => R().hasEffect(a, "coated") ? 0 : 5
         });
       }

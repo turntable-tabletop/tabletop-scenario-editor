@@ -34,9 +34,17 @@
     },
     caltropped: { name: "Caltrops", tone: "bad", speedZero: true, text: "Speed 0 until the start of its next turn (stepped on Caltrops)." },
     trapped: { name: "Hunting Trap", tone: "bad", speedZero: true, text: "Caught in a Hunting Trap: it can't move until it breaks free (Strength check, DC 13)." },
+
     drugged: {
-      name: "Unconscious (poison)", tone: "bad", incapacitated: true, speedZero: true, endsOnDamage: true, condition: true, conditionKey: "unconscious",
-      text: "Unconscious from poison. Wakes if it takes damage.",
+      name: "Unconscious (poison)", tone: "bad", incapacitated: true, speedZero: true, endsOnDamage: true, wakeable: true, condition: true, conditionKey: "unconscious",
+      text: "Unconscious while Poisoned. Wakes if it takes damage or another creature takes an action to shake it awake.",
+      targetMods(ctx) { ctx.adv("target is Unconscious"); if (ctx.distance <= 5) ctx.autoCritWithin5 = true; },
+      saveMods(ctx) { if (ctx.ability === "str" || ctx.ability === "dex") ctx.autoFail = true; }
+    },
+
+    taggitSleep: {
+      name: "Unconscious (Oil of Taggit)", tone: "bad", incapacitated: true, speedZero: true, endsOnDamage: true, condition: true, conditionKey: "unconscious",
+      text: "Unconscious while Poisoned. Wakes only if it takes damage.",
       targetMods(ctx) { ctx.adv("target is Unconscious"); if (ctx.distance <= 5) ctx.autoCritWithin5 = true; },
       saveMods(ctx) { if (ctx.ability === "str" || ctx.ability === "dex") ctx.autoFail = true; }
     },
@@ -53,14 +61,19 @@
 
   async function saveOrSuffer(battle, src, t, dc, label, { damage, half, then } = {}) {
     const s = await battle.savingThrow(t, "con", dc, { label, by: src, against: "poisoned" });
-    if (damage) await battle.applyDamageParts(t, [{ expr: damage, type: "poison", label }], { attacker: src, half: s.success && half });
+
+    if (damage && (!s.success || half)) await battle.applyDamageParts(t, [{ expr: damage, type: "poison", label }], { attacker: src, half: s.success });
     if (!s.success && then && !t.dead) await then(s);
     return s;
   }
-  const poisoned = (b, src, t, extra) => { b.addEffect(t, "poisoned", { source: src }); if (extra) b.addEffect(t, extra, { source: src }); };
+
+  const poisoned = (b, src, t, extra, opts = {}) => {
+    b.addEffect(t, "poisoned", { source: src, ...(opts.ends ? { ends: opts.ends } : {}), ...(opts.data ? { data: opts.data } : {}) });
+    if (extra) b.addEffect(t, extra, { source: src, data: { whileEffect: "poisoned" } });
+  };
   const POISON_EFFECTS = {
     "basic-poison": { name: "Basic Poison", extra: "1d4" },
-    "dagger-of-venom": { name: "Dagger of Venom", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 15, "Dagger of Venom", { damage: "2d10", then: () => poisoned(b, a, t) }) },
+    "dagger-of-venom": { name: "Dagger of Venom", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 15, "Dagger of Venom", { damage: "2d10", then: () => poisoned(b, a, t, null, { ends: b.oneMinute(t) }) }) },
     "serpent-venom": { name: "Serpent Venom", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 11, "Serpent Venom", { damage: "3d6", half: true }) },
     "wyvern-poison": { name: "Wyvern Poison", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 14, "Wyvern Poison", { damage: "7d6", half: true }) },
     "purple-worm-poison": { name: "Purple Worm Poison", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 21, "Purple Worm Poison", { damage: "10d6", half: true }) },
@@ -72,9 +85,10 @@
         poisoned(b, a, t, s.total <= 8 ? "drugged" : null);
       }
     },
-    "crawler-mucus": { name: "Crawler Mucus", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 13, "Crawler Mucus", { then: () => { b.addEffect(t, "poisoned", { source: a }); b.addEffect(t, "paralyzed", { source: a, data: { saveEnds: { ability: "con", dc: 13 } } }); } }) },
-    "oil-of-taggit": { name: "Oil of Taggit", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 13, "Oil of Taggit", { then: () => poisoned(b, a, t, "drugged") }) },
-    "burnt-othur-fumes": { name: "Burnt Othur Fumes", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 13, "Burnt Othur Fumes", { then: () => { b.applyDamageParts(t, [{ expr: "3d6", type: "poison", label: "Othur Fumes" }], { attacker: a }); b.addEffect(t, "othurFumes", { source: a }); } }) },
+
+    "crawler-mucus": { name: "Crawler Mucus", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 13, "Crawler Mucus", { then: () => poisoned(b, a, t, "paralyzed", { ends: b.oneMinute(t), data: { saveEnds: { ability: "con", dc: 13 } } }) }) },
+    "oil-of-taggit": { name: "Oil of Taggit", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 13, "Oil of Taggit", { then: () => poisoned(b, a, t, "taggitSleep") }) },
+    "burnt-othur-fumes": { name: "Burnt Othur Fumes", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 13, "Burnt Othur Fumes", { then: async () => { await b.applyDamageParts(t, [{ expr: "3d6", type: "poison", label: "Othur Fumes" }], { attacker: a }); if (!t.dead) b.addEffect(t, "othurFumes", { source: a }); } }) },
     "essence-of-ether": { name: "Essence of Ether", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 15, "Essence of Ether", { then: () => poisoned(b, a, t, "drugged") }) },
     "malice": { name: "Malice", onTarget: (b, a, t) => saveOrSuffer(b, a, t, 15, "Malice", { then: () => poisoned(b, a, t, "malice") }) }
   };
@@ -106,7 +120,7 @@
       text: o.text,
       validTarget(b, a, t, from = a) {
         if (b.distance({ ...a, x: from.x, y: from.y }, t) > 5) return "Out of reach";
-        if (o.maxSize && t.size > o.maxSize) return "Too big";
+        if (o.sizes && !o.sizes.includes(R().sizeRank(t))) return "Only Small or Medium creatures";
         if (!["grappled", "restrained"].some(k => R().hasEffect(t, k)) && !R().isIncapacitated(t)) return "Must be Grappled, Incapacitated or Restrained";
         return t.effects.some(e => e.key === o.effect && e.data?.bindItem === o.id) ? "Already bound" : true;
       },
@@ -180,7 +194,7 @@
       compile(ctx, inst, api) { hazard(api, inst, { id: "hunting-trap", name: "Hunting Trap", verb: "Set a Hunting Trap", logVerb: "sets a hunting trap", range: 5, once: true,
         text: "Utilize: set it on a square within 5 ft. The first creature to step there makes a DC 13 Dex save or takes 1d4 Piercing damage and is caught (an action and a DC 13 Strength check to break free).",
         cells: p => [{ x: p.x, y: p.y }],
-        onHit: async (b, t, z) => { const s = await b.savingThrow(t, "dex", 13, { label: "Hunting Trap" }); b.log(`A hunting trap snaps shut on ${t.name}!`, {}); if (!s.success) { await b.applyDamageParts(t, [{ expr: "1d4", type: "piercing", label: "Hunting Trap" }], {}); if (!t.dead) b.addEffect(t, "trapped", { source: b.byId(z.ownerId), data: { name: "Hunting Trap", escape: [{ ability: "str", dc: 13, label: "Break free" }] } }); } } }); } },
+        onHit: async (b, t, z) => { const s = await b.savingThrow(t, "dex", 13, { label: "Hunting Trap" }); b.log(`A hunting trap snaps shut on ${t.name}!`, {}); if (!s.success) { await b.applyDamageParts(t, [{ expr: "1d4", type: "piercing", label: "Hunting Trap" }], {}); if (!t.dead) b.addEffect(t, "trapped", { source: b.byId(z.ownerId), data: { name: "Hunting Trap", escape: [{ ability: "str", skill: "athletics", dc: 13, label: "Break free", others: true }] } }); } } }); } },
     { id: "rope", name: "Rope", price: "1 GP", arena: "partial", missing: "Knots, climbing.",
       text: "You can bind an unwilling creature with the Rope only if the creature has the Grappled, Incapacitated, or Restrained condition. If the creature's legs are bound, the creature has the Restrained condition until it escapes. Escaping the Rope requires the creature to make a successful DC 15 Dexterity (Acrobatics) check as an action. The Rope can be burst with a successful DC 20 Strength (Athletics) check. Tying a knot takes a DC 10 Dexterity (Sleight of Hand) check as a Utilize action.",
       compile(ctx, inst, api) { binder(api, inst, { id: "rope", name: "Rope", ability: "dex", skill: "sleight-of-hand", dc: 10, effect: "restrained",
@@ -193,7 +207,7 @@
         escape: [{ ability: "dex", dc: 18, label: "Slip the chain" }, { ability: "str", dc: 20, label: "Burst the chain" }] }); } },
     { id: "manacles", name: "Manacles", price: "2 GP", arena: "partial", missing: "Fixing them to a chain or hook (which would also Restrain).",
       text: "As a Utilize action, you can use Manacles to bind an unwilling Small or Medium creature within 5 feet of yourself that has the Grappled, Incapacitated, or Restrained condition if you succeed on a DC 13 Dexterity (Sleight of Hand) check. While bound, a creature has Disadvantage on attack rolls. Escaping the Manacles requires a successful DC 20 Dexterity (Sleight of Hand) check as an action. Bursting them requires a successful DC 25 Strength (Athletics) check as an action.",
-      compile(ctx, inst, api) { binder(api, inst, { id: "manacles", name: "Manacles", ability: "dex", skill: "sleight-of-hand", dc: 13, effect: "bound", maxSize: 1,
+      compile(ctx, inst, api) { binder(api, inst, { id: "manacles", name: "Manacles", ability: "dex", skill: "sleight-of-hand", dc: 13, effect: "bound", sizes: [1, 2],
         text: "Utilize: manacle a Small or Medium creature within 5 ft that's Grappled, Incapacitated or Restrained (DC 13 Dex check). It has Disadvantage on attacks until it escapes (DC 20 Dex) or bursts them (DC 25 Str).",
         escape: [{ ability: "dex", skill: "sleight-of-hand", dc: 20, label: "Slip the manacles" }, { ability: "str", skill: "athletics", dc: 25, label: "Burst the manacles" }] }); } },
     { id: "basic-poison", name: "Poison, Basic (vial)", price: "100 GP", arena: "full",
@@ -230,7 +244,7 @@
     const key = api.resource(Math.max(1, inst.qty || 1), name);
     api.action({ id: `coat-${poisonId}-${inst.uid}`, name: `Coat a weapon: ${name}`, cost: "bonus", resource: key, tags: ["item"], target: { type: "none" },
       text, usable: (b, a) => R().hasEffect(a, "coated") ? "A weapon is already coated" : true,
-      async run(b, a) { b.addEffect(a, "coated", { source: a, data: { poison: poisonId } }); b.log(`${a.name} coats a weapon with ${name}.`, { actor: a }); },
+      async run(b, a) { b.addEffect(a, "coated", { source: a, ends: b.oneMinute(a), data: { poison: poisonId } }); b.log(`${a.name} coats a weapon with ${name}.`, { actor: a }); },
       estimate: (b, a) => R().hasEffect(a, "coated") || !a.actions.some(x => x.weapon && ["piercing", "slashing"].includes(x.weapon.type)) ? 0 : value });
   }
 
