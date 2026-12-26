@@ -59,6 +59,7 @@
     grappled: {
       name: "Grappled", tone: "bad", speedZero: true, condition: true,
       text: "Speed 0, and Disadvantage on attacks against anyone but the grappler. Use the Escape action to break free.",
+
       attackerMods(ctx, e) { if (ctx.target.id !== e.sourceId) ctx.dis("Grappled"); },
 
       onRemove(battle, c, e) { for (const x of c.effects.filter(x => x !== e && x.data?.whileGrappledBy === e.sourceId)) battle.removeEffect(c, x); },
@@ -66,7 +67,7 @@
         id: "escape-grapple", name: "Escape Grapple", cost: "action", tags: ["basic"], target: { type: "none" },
         text: `Make a Strength (Athletics) or Dexterity (Acrobatics) check (DC ${e.data.dc}) to end the grapple.`,
         async run(battle, actor) {
-          const s = await battle.abilityCheck(actor, "str", e.data.dc, { options: GRAPPLE_ESCAPE, label: "escape the grapple", by: battle.byId(e.sourceId) });
+          const s = await battle.abilityCheck(actor, "str", e.data.dc, { options: GRAPPLE_ESCAPE, label: "escape the grapple", by: battle.byId(e.sourceId), dis: e.data.escapeDis || null });
           if (s.success) { battle.removeEffect(actor, e); battle.log(`${actor.name} breaks free.`, { actor }); }
         },
         estimate: (battle, actor) => 9 * battle.checkChance(actor, GRAPPLE_ESCAPE, e.data.dc)

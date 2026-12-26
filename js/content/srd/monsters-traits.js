@@ -290,4 +290,226 @@
       dropNotSim(t, "Tentacle", "Reel");
     }
   }
+
+  Arena.Effects.add({
+    elementalFrozen: {
+      name: "Freezing", tone: "bad", speedReduction: 20,
+      text: "Cold damage stiffens it: Speed −20 ft until the end of its next turn."
+    },
+    warCry: {
+      name: "War Cry", tone: "good",
+      text: "Advantage on attack rolls until the start of the frost giant's next turn.",
+      attackerMods(ctx) { ctx.adv("War Cry"); }
+    },
+    wispVanish: {
+      name: "Invisible (Vanish)", tone: "good", condition: true, conditionKey: "invisible",
+      text: "The wisp and its light are Invisible while it concentrates, until it makes an attack roll or uses Consume Life.",
+      attackerMods(ctx) { ctx.adv("attacker is Invisible"); },
+      targetMods(ctx) { ctx.dis("target is Invisible"); },
+      beforeAttackRoll(b, c, ctx, e) { (ctx.afterResolve ||= []).push(() => { if (c.effects.includes(e)) b.endConcentration(c, "attacked"); }); }
+    },
+    stalkerInvisible: {
+      name: "Invisible", tone: "good", condition: true, conditionKey: "invisible",
+      text: "The stalker is always Invisible.",
+      attackerMods(ctx) { ctx.adv("attacker is Invisible"); },
+      targetMods(ctx) { ctx.dis("target is Invisible"); }
+    }
+  });
+
+  const passedCells = c => (c.turn?.visited || []).slice(1);
+
+  Arena.Features.add([
+
+    { id: "air-form", name: "Air Form", sharesSpace: true, text: "It can enter a creature's space and stop there, and slips through gaps as narrow as 1 inch." },
+    { id: "water-form", name: "Water Form", sharesSpace: true, text: "It can enter an enemy's space and stop there, and slips through gaps as narrow as 1 inch." },
+    {
+      id: "fire-form", name: "Fire Form", sharesSpace: true,
+      text: "It can enter a creature's space and stop there; the first time it enters a creature's space on a turn, that creature takes 1d10 Fire damage.",
+      async anyoneMoved(b, mover, me) {
+        if (mover !== me || me.dead) return;
+        const keys = new Set(passedCells(me).map(q => `${q.x},${q.y}`));
+        for (const x of b.combatants.filter(o => o !== me && !o.dead && !R().isRemoved(o))) {
+          if (!G().footprint(x.x, x.y, x.size).some(q => keys.has(`${q.x},${q.y}`)) && !G().footprint(me.x, me.y, me.size).some(q => G().footprint(x.x, x.y, x.size).some(k => k.x === q.x && k.y === q.y))) continue;
+          if (!b.oncePerTurn(me, `fire-form-${x.id}`)) continue;
+          await b.dealDamage(x, D().roll("1d10").total, "fire", { attacker: me, source: { name: "Fire Form" } });
+        }
+      }
+    },
+    {
+      id: "water-susceptibility", name: "Water Susceptibility",
+      text: "It takes 1d6 Cold damage for every 5 feet it moves in water.",
+      async anyoneMoved(b, mover, me) {
+        if (mover !== me || me.dead) return;
+        const from = Math.max(1, me.turn?._wetSeen || 0);
+        if (me.turn) me.turn._wetSeen = me.turn.visited?.length || 0;
+        const wet = (me.turn?.visited || []).slice(from).filter(q => G().footprint(q.x, q.y, me.size).some(k => b.grid.isWater(k.x, k.y))).length;
+        if (wet) await b.dealDamage(me, D().roll(`${wet}d6`).total, "cold", { source: { name: "Water Susceptibility" } });
+      }
+    },
+    {
+      id: "elemental-freeze", name: "Freeze",
+      text: "If it takes Cold damage, its Speed decreases by 20 feet until the end of its next turn.",
+      onDamaged(b, c) { if (!c.dead && c._lastDamageByType?.cold > 0) b.addEffect(c, "elementalFrozen", { source: c, ends: b.untilEndOfNextTurn(c) }); }
+    },
+    {
+
+      id: "mimic-adhesive", name: "Adhesive",
+      text: "In object form, a Huge or smaller creature that hits it with a melee attack sticks to it: Grappled (escape DC 13, with Disadvantage on the check).",
+      async afterHitBy(b, me, attacker, { mode }) {
+        if (mode !== "melee" || !attacker || attacker.dead || Arena.ShapeShift?.formId(me) === "true" || R().sizeRank(attacker) > 4) return;
+        if (attacker.effects.some(e => e.key === "grappled" && e.sourceId === me.id) || b.distance(me, attacker) > 5) return;
+        if (b.addEffect(attacker, "grappled", { source: me, data: { dc: 13, escapeDis: "Adhesive" } })) b.log(`${attacker.name} sticks to ${me.name}!`, { actor: me });
+      }
+    },
+    {
+      id: "barbed-hide", name: "Barbed Hide",
+      text: "At the start of each of its turns it deals 1d10 Piercing damage to any creature it's grappling or that's grappling it.",
+      async onTurnStart(b, me) {
+        const stuck = b.combatants.filter(o => o !== me && !o.dead && (o.effects.some(e => e.key === "grappled" && e.sourceId === me.id) || me.effects.some(e => e.key === "grappled" && e.sourceId === o.id)));
+        for (const x of stuck) await b.dealDamage(x, D().roll("1d10").total, "piercing", { attacker: me, source: { name: "Barbed Hide" } });
+      }
+    },
+    {
+      id: "balor-death-throes", name: "Death Throes",
+      text: "When it dies it explodes: each creature within 30 ft makes a Dexterity save (DC 20), taking 9d6 Fire + 9d6 Force damage, half on a success.",
+      async onDeath(b, me) {
+        b.log(`${me.name} explodes in its death throes!`, { actor: me, kind: "death" });
+        const fire = D().roll("9d6").total, force = D().roll("9d6").total;
+        for (const x of b.combatants.filter(o => o !== me && !o.dead && !R().isRemoved(o) && b.distance(me, o) <= 30)) {
+          const s = await b.savingThrow(x, "dex", 20, { label: "Death Throes", by: me });
+          const k = s.success ? 0.5 : 1;
+          await b.damage(x, { fire: Math.floor(fire * k), force: Math.floor(force * k) }, { attacker: me, source: { name: "Death Throes" } });
+        }
+      }
+    },
+    { id: "bugbear-abduct", name: "Abduct", fastWrestler: true, text: "Moving a creature it's grappling costs it no extra movement." },
+    {
+      id: "stalker-invisibility", name: "Invisibility", text: "It is always Invisible.",
+      onBattleStart(b, c) { if (!c.effects.some(e => e.key === "stalkerInvisible")) b.addEffect(c, "stalkerInvisible", { source: c }); }
+    }
+  ]);
+
+  feat("air-elemental", "air-form", "Air Form");
+  feat("invisible-stalker", "air-form", "Air Form");
+  feat("invisible-stalker", "stalker-invisibility", "Invisibility");
+  feat("water-elemental", "water-form", "Water Form");
+  feat("water-elemental", "elemental-freeze", "Freeze");
+  feat("fire-elemental", "fire-form", "Fire Form");
+  feat("fire-elemental", "water-susceptibility", "Water Susceptibility");
+  feat("mimic", "mimic-adhesive", "Adhesive");
+  feat("barbed-devil", "barbed-hide", "Barbed Hide");
+  feat("balor", "balor-death-throes", "Death Throes");
+  feat("bugbear-warrior", "bugbear-abduct", "Abduct");
+  feat("bugbear-stalker", "bugbear-abduct", "Abduct");
+
+  {
+    const a = act(tpl("mimic"), "pseudopod");
+    if (a?.weapon) {
+      const hit = a.weapon.onHit;
+      a.weapon.onHit = async (b, me, x, r) => {
+        if (hit) await hit(b, me, x, r);
+        const g = x.effects.find(e => e.key === "grappled" && e.sourceId === me.id);
+        if (g) g.data.escapeDis = "Adhesive";
+      };
+    }
+  }
+
+  {
+    const t = tpl("frost-giant");
+    if (t) {
+      t.actions.push({
+        id: "war-cry", name: "War Cry", cost: "bonus", tags: ["feature", "buff"], target: { type: "creature", who: "ally", range: 300, self: true },
+        text: "It or one creature of its choice that can see or hear it gains 2d10 + 5 Temporary Hit Points and Advantage on attack rolls until the start of the giant's next turn.",
+        validTarget: (b, me, x) => x === me || !b.hostile(me, x) ? true : "Only itself or an ally",
+        async run(b, me, sel) {
+          const x = sel.targets?.[0] || me;
+          b.log(`${me.name} bellows a war cry.`, { actor: me });
+          b.giveTempHp(x, D().roll("2d10+5").total, "War Cry");
+          b.addEffect(x, "warCry", { source: me, ends: { id: me.id, at: "start" } });
+        },
+        estimate: (b, me, sel) => { const x = sel.targets?.[0] || me; return b.enemiesOf(me).some(e => R().isActive(e) && b.distance(x, e) <= 15) ? 8 : 2; }
+      });
+      dropNotSim(t, "War Cry");
+    }
+  }
+
+  {
+    const t = tpl("stone-giant");
+    if (t) {
+      (t.reactions ||= []);
+      const deflect = {
+        id: "deflect-missile", name: "Deflect Missile", cost: "reaction", trigger: "incomingDamage", tags: ["feature", "reaction"], target: { type: "none" },
+        text: "When a ranged attack roll hits it for Bludgeoning, Piercing or Slashing damage: it reduces that damage by 1d10 + 6; if that stops it all, one creature it can see within 60 ft makes a Dexterity save (DC 17) or takes 1d10 + 6 Force damage.",
+        relevant: (b, me, info) => info.fromAttack && info.attackMode === "ranged" && ["bludgeoning", "piercing", "slashing"].some(ty => info.byType[ty] > 0),
+        prompt: (b, me, info) => `A missile hits for ${info.total}. Deflect it?`,
+        aiWants: () => true,
+        async react(b, me, info) {
+          let cut = D().roll("1d10+6").total;
+          for (const ty of ["bludgeoning", "piercing", "slashing"]) { if (!(info.byType[ty] > 0)) continue; const r = Math.min(cut, info.byType[ty]); info.byType[ty] -= r; cut -= r; }
+          b.log(`${me.name} deflects the missile.`, { actor: me });
+          if (["bludgeoning", "piercing", "slashing"].some(ty => info.byType[ty] > 0)) return;
+          const foes = b.enemiesOf(me).filter(x => active(x) && sees(b, me, x) && b.distance(me, x) <= 60);
+          if (!foes.length) return;
+          const best = info.attacker && foes.includes(info.attacker) ? info.attacker : foes[0];
+          const id = await b.ask(me, { title: "Deflect Missile", text: "Hurl it back at whom?", options: foes.map(x => ({ id: x.id, label: x.name, primary: x === best })), ai: () => best.id });
+          const x = b.byId(id) || best;
+          const s = await b.savingThrow(x, "dex", 17, { label: "Deflect Missile", by: me });
+          if (!s.success) b.later(() => b.dealDamage(x, D().roll("1d10+6").total, "force", { attacker: me, source: { name: "Deflect Missile" } }));
+        },
+        async run() {}
+      };
+      t.actions.push(deflect);
+      dropNotSim(t, "Deflect Missile");
+    }
+  }
+
+  {
+    const t = tpl("will-o-wisp");
+    if (t) {
+      t.actions.push({
+        id: "consume-life", name: "Consume Life", cost: "bonus", tags: ["feature"], target: { type: "creature", range: 5 },
+        text: "One living creature it can see within 5 ft that has 0 Hit Points: Constitution save (DC 10) or it dies, and the wisp regains 3d6 Hit Points.",
+        validTarget: (b, me, x) => x === me ? "Not itself" : x.dead || x.hp > 0 ? "Only a creature at 0 Hit Points" : /undead|construct/i.test(x.template.type || "") ? "Not a living creature" : b.distance(me, x) > 5 ? "Out of reach (5 ft)" : true,
+        async run(b, me, sel) {
+          const x = sel.targets[0];
+          for (const e of me.effects.filter(e => e.key === "wispVanish")) b.endConcentration(me, "Consume Life");
+          const s = await b.savingThrow(x, "con", 10, { label: "Consume Life", by: me });
+          if (s.success || x.dead) return;
+          b.kill(x, `${me.name} consumes ${x.name}'s life.`);
+          b.heal(me, D().roll("3d6").total, "Consume Life");
+        },
+        estimate: (b, me, sel) => sel.targets?.[0] && b.hostile(me, sel.targets[0]) ? 30 : 0
+      });
+      t.actions.push({
+        id: "vanish", name: "Vanish", cost: "bonus", tags: ["feature", "buff"], target: { type: "none" },
+        text: "The wisp and its light become Invisible while it keeps Concentration; it ends after the wisp makes an attack roll or uses Consume Life.",
+        usable: (b, me) => me.effects.some(e => e.key === "wispVanish") ? "Already invisible" : true,
+        async run(b, me) {
+          const e = b.addEffect(me, "wispVanish", { source: me });
+          if (e) b.startConcentration(me, "Vanish", [{ target: me, effect: e }]);
+          b.log(`${me.name} winks out of sight.`, { actor: me });
+        },
+        estimate: (b, me) => me.concentration ? 0 : 4
+      });
+      dropNotSim(t, "Consume Life", "Vanish");
+    }
+  }
+
+  {
+    const t = tpl("giant-ape");
+    if (t) {
+      t.resources = { ...(t.resources || {}), "boulder-toss": 1 };
+      t.recharge = { ...(t.recharge || {}), "boulder-toss": 6 };
+      const a = Arena.Spells.builders.saveSpell({
+        id: "boulder-toss", name: "Boulder Toss", level: 0, isSpell: false, cost: "action", ability: "dex",
+        damage: "7d6", type: "bludgeoning", half: true, area: { shape: "sphere", radius: 5, range: 90 }, range: 90, resource: "boulder-toss",
+        text: "Dexterity save, DC 17, 5-ft-radius sphere within 90 ft: 7d6 bludgeoning, half on a success; Large or smaller creatures that fail fall Prone (Recharge 6)"
+      });
+      a.casting = () => ({ ability: "dex", mod: 0, attack: 0, dc: 17 });
+      a.onFail = async (b, me, x) => { if (!x.dead && R().sizeRank(x) <= 3) b.addEffect(x, "prone", { source: me }); };
+      t.actions.push(a);
+      dropNotSim(t, "Boulder Toss");
+    }
+  }
+
 })();
