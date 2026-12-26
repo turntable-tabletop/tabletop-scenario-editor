@@ -406,7 +406,7 @@
     "armor-1-2-or-3": { arena: "full", base: { kind: "armor", filter: a => a.cat !== "shield" }, variants: plusVariants(), compile(ctx, inst, api) { api.armor({ bonus: api.variant.bonus }); } },
     "shield-1-2-or-3": { arena: "full", variants: plusVariants(), compile(ctx, inst, api) { api.shield({ bonus: api.variant.bonus }); } },
     "adamantine-armor": { arena: "full", base: { kind: "armor", filter: a => ["medium", "heavy"].includes(a.cat) && a.id !== "hide-armor" }, compile(ctx, inst, api) { api.armor({}); api.feature("item-adamantine-armor"); }, noCriticals: true },
-    "mithral-armor": { arena: "full", base: { kind: "armor", filter: a => ["medium", "heavy"].includes(a.cat) && a.id !== "hide-armor" }, compile(ctx, inst, api) { api.armor({ noStr: true }); } },
+    "mithral-armor": { arena: "full", base: { kind: "armor", filter: a => ["medium", "heavy"].includes(a.cat) && a.id !== "hide-armor" }, compile(ctx, inst, api) { api.armor({ noStr: true, noStealth: true }); } },
     "elven-chain": { arena: "full", base: { kind: "armor", filter: named("chain-mail", "chain-shirt") }, compile(ctx, inst, api) { api.armor({ bonus: 1, trained: true }); } },
     "dwarven-plate": { arena: "partial", missing: "Reducing forced movement.", base: { kind: "armor", filter: named("half-plate-armor", "plate-armor") }, compile(ctx, inst, api) { api.armor({ bonus: 2 }); } },
     "glamoured-studded-leather": { arena: "full", base: { kind: "armor", fixed: "studded-leather-armor" }, compile(ctx, inst, api) { api.armor({ bonus: 1 }); } },

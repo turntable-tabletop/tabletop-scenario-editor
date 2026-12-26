@@ -77,6 +77,12 @@
       }]
     },
     {
+
+      id: "armor-stealth-disadvantage", name: "Noisy armor",
+      text: "Your armor gives you Disadvantage on Dexterity (Stealth) checks.",
+      checkMods(ctx) { if (ctx.skill === "stealth") ctx.dis("armor (Stealth)"); }
+    },
+    {
       id: "sunlight-sensitivity", name: "Sunlight Sensitivity", sunlightSensitive: true,
       text: "While in sunlight, Disadvantage on ability checks and attack rolls.",
       attackerMods(ctx) { if (Arena.Vision.inSunlight(ctx.battle, ctx.attacker)) ctx.dis("in sunlight"); },

@@ -457,6 +457,8 @@
       warnings.push(`${armor.name} needs Strength ${armor.str}: your Speed drops by 10 ft.`);
     }
 
+    if (armor?.stealth && !ia?.noStealth) ctx.features.push("armor-stealth-disadvantage");
+
     const hasMastery = ctx.features.includes("weapon-mastery");
     const masteryCount = Math.max(0, ...entries.map(e => Arena.Classes.get(e.id).masteries?.(Math.min(20, e.level)) || 0));
 
