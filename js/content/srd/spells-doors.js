@@ -20,6 +20,7 @@
       validPoint(battle, actor, p) {
         const d = doorAt(battle, p);
         if (!d) return "Choose a door";
+        if (d.commandOnly) return "Immune to Knock";
         if (!d.locked && !d.barred && !(d.arcaneLock && !d.suppressed)) return "Not locked or barred";
         return inRange(battle, actor, O().pseudo(d), 60);
       },

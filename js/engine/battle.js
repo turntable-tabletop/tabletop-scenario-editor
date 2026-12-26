@@ -731,6 +731,8 @@
     async startTurn(c) {
       await this.flushLater();
       c.reactionAvailable = true;
+
+      c._spareOpportunity = c.features.reduce((n, f) => n + (f.opportunityReactions?.(c) || 0), 0);
       c._actedRound = this.round;
       c.turn = {
         actionsLeft: 1,
@@ -792,6 +794,8 @@
 
       for (const z of this.hostileZones(c)) if (z.endTurn !== false && this.inZone(z, c)) await this.zoneHit(z, c);
       if (!c.dead) await this.runHooks("onTurnEnd", c);
+
+      for (const o of [...this.combatants]) if (!o.dead) for (const f of o.features) if (f.anyTurnEnd) await f.anyTurnEnd(this, o, c);
 
       if (!c.dead && !this.over) await this.offerNearby("turnEnded", { creature: c }, [c]);
       this.expireEffects(c.id, "end");
@@ -1237,11 +1241,20 @@
       }
     }
 
+    carapaceRoll(target) {
+      const uid = this.spellContext?.()?.uid ?? `${this.round}:${this.turnIndex}`;
+      if (target._carapace?.uid !== uid) target._carapace = { uid, d: D().die(6) };
+      return target._carapace.d;
+    }
+
+    spareOpportunity(c) {
+      return c._spareOpportunity > 0 && !R().isIncapacitated(c) && !c._timeFrozen && !R().effectDefs(c).some(x => x.def.noReactions);
+    }
     opportunityProvokers(c, next) {
       if (c.features.some(f => f.noOpportunityAttacks) || c._noOpportunityMove) return [];
       return this.enemiesOf(c).filter(e =>
         !(c.turn?.disengaged && (this.actingNow ? this.actingNow(c) : this.current() === c)) &&
-        R().isActive(e) && R().canReact(e) && !R().effectDefs(e).some(x => x.def.noOpportunityAttacks) && !e._insideOf && !c._insideOf &&
+        R().isActive(e) && (R().canReact(e) || this.spareOpportunity(e)) && !R().effectDefs(e).some(x => x.def.noOpportunityAttacks) && !e._insideOf && !c._insideOf &&
         this.distance(e, c) <= this.reachOf(e) && this.distance(e, next) > this.reachOf(e) &&
         Arena.Vision.canSee(this, e, c));
     }
@@ -1450,7 +1463,7 @@
         return;
       }
       if (choice !== "yes" || !best) return;
-      reactor.reactionAvailable = false;
+      if (this.spareOpportunity(reactor)) reactor._spareOpportunity--; else reactor.reactionAvailable = false;
       this.log(`${reactor.name} makes an opportunity attack!`, { actor: reactor });
       await best.run(this, reactor, { targets: [mover], opportunity: true, opportunityAttack: true });
       await this.runHooks("afterOpportunityAttack", reactor, mover);
@@ -1695,6 +1708,19 @@
         const aim = { attacker, target, original: target, opts };
         await this.offerNearby("rangedAttackAimed", aim, [attacker, target]);
         if (aim.target !== target && R().isActive(aim.target)) { target = aim.target; opts = { ...opts, target }; }
+      }
+
+      if (opts.isSpell && opts.mode === "ranged" && attacker !== target && !opts.reflected && target.features?.some(f => f.reflectsSpells)) {
+        const d = this.carapaceRoll(target);
+        if (d < 6) { this.log(`${target.name}'s carapace shrugs off the spell.`, { actor: target, detail: `d6: ${d}` }); return { hit: false, crit: false, lost: true }; }
+        this.log(`${target.name}'s carapace reflects the spell back at ${attacker.name}!`, { actor: target, detail: "d6: 6" });
+        target = attacker; opts = { ...opts, target, reflected: true };
+      }
+
+      if (attacker !== target && !opts.redirected) {
+        const aim = { attacker, target, original: target, opts };
+        await this.offerReactions("attackAimed", target, aim);
+        if (aim.target !== target && R().isActive(aim.target)) { target = aim.target; opts = { ...opts, target, redirected: true }; }
       }
 
       const ctx = this.attackContext(attacker, target, opts.mode, opts.normalRange, (opts.isSpell && attacker._touchFrom) || opts.from || attacker, opts.source, opts);
@@ -2036,6 +2062,11 @@
       if (ward) {
         this.log(`The ${ward.name} keeps the spell from ${target.name}.`, { actor: target });
         return 0;
+      }
+
+      if (opts.source?.id === "magic-missile" && opts.attacker && opts.attacker !== target && !opts.reflected && target.features?.some(f => f.reflectsSpells)) {
+        if (this.carapaceRoll(target) < 6) { this.log(`${target.name}'s carapace shrugs off the darts.`, { actor: target }); return 0; }
+        return this.damage(opts.attacker, byType, { ...opts, reflected: true });
       }
       if (this.immuneToSpell(target, opts.source?.id)) { this.log(`${target.name} is immune to ${opts.source.name}.`, { actor: target }); return 0; }
       this.touchedDuringTimeStop(opts.attacker, target);

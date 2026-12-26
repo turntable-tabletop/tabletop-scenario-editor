@@ -105,7 +105,7 @@
 
   const objectAt = (grid, x, y) => spellAt(grid, x, y) || grid.doorAt(x, y) || propAt(grid, x, y) || grid.siegeAt?.(x, y) || bridgeAt(grid, x, y) || lightAt(grid, x, y) || null;
 
-  const name = d => d.kind === "spell" ? d.name : d.kind === "light" ? Arena.Lights.name(d) : d.kind === "bridge" ? d.name : d.kind === "siege" ? Arena.Siege.name(d) : d.kind === "prop" ? d.name : d.kind === "portcullis" ? GATES[d.material].name : MATERIALS[d.material].name;
+  const name = d => d.kind === "spell" || (d.kind === "door" && d.name) ? d.name : d.kind === "light" ? Arena.Lights.name(d) : d.kind === "bridge" ? d.name : d.kind === "siege" ? Arena.Siege.name(d) : d.kind === "prop" ? d.name : d.kind === "portcullis" ? GATES[d.material].name : MATERIALS[d.material].name;
   const arcane = d => !!d.arcaneLock && !d.suppressed;
   const pseudo = d => ({ x: d.x, y: d.y, z: 0, size: d.size || 1, name: name(d).toLowerCase() });
 
@@ -115,7 +115,7 @@
     if (d.kind === "siege") return { name: name(d), ac: Arena.Siege.TYPES[d.type].ac, hp: d.hp, maxHp: d.maxHp };
     if (d.kind === "portcullis") { const m = GATES[d.material]; return { name: m.name, ac: m.ac, hp: d.hp, maxHp: d.maxHp, liftDc: m.dc }; }
     const m = MATERIALS[d.material];
-    return { name: m.name, ac: m.ac, hp: d.hp, maxHp: d.maxHp, forceDc: Math.max(m.dc, d.immovable?.dc || 0), pickDc: LOCKS[d.lock].dc };
+    return { name: d.name || m.name, ac: d.ac ?? m.ac, hp: d.hp, maxHp: d.maxHp, forceDc: Math.max(m.dc, d.immovable?.dc || 0), pickDc: LOCKS[d.lock].dc };
   }
 
   function stateText(d, grid) {
@@ -151,7 +151,7 @@
 
   const arcaneFriend = (battle, c, d) => !arcane(d) || (d.arcaneLock.team && c.team === d.arcaneLock.team) || d.arcaneLock.by === c.id;
 
-  const shutTo = (battle, c, d) => d.locked || !!d.barred || !arcaneFriend(battle, c, d) || !heldFriend(c, d);
+  const shutTo = (battle, c, d) => !!d.commandOnly || d.locked || !!d.barred || !arcaneFriend(battle, c, d) || !heldFriend(c, d);
 
   const heldFriend = (c, d) => !d.immovable || (d.immovable.team && c.team === d.immovable.team) || d.immovable.by === c.id;
 
@@ -179,7 +179,7 @@
     return true;
   }
 
-  function damage(battle, d, parts, { by = null, detail = "" } = {}) {
+  function damage(battle, d, parts, { by = null, detail = "", siege = false } = {}) {
     const g = battle.grid;
     const there = { spell: () => spellAt(g, d.x, d.y) === d, siege: () => g.siege?.includes(d), prop: () => propAt(g, d.x, d.y), bridge: () => bridgeAt(g, d.x, d.y), light: () => lightAt(g, d.x, d.y) === d }[d.kind];
     if (there ? !there() : !g.doorAt(d.x, d.y)) return 0;
@@ -188,7 +188,9 @@
     if (d.kind === "spell" && d.absorb) return d.absorb(battle, d, parts, by, detail);
     for (const [type, amount] of Object.entries(parts)) {
       if (!(amount > 0)) continue;
-      if ((d.immune || IMMUNE).includes(type)) { immune.push(type); continue; }
+      if ((d.immune || IMMUNE).includes(type) || (!siege && d.immuneUnlessSiege?.includes(type))) { immune.push(type); continue; }
+
+      if (d.resist === "all" || d.resist?.includes?.(type)) { total += Math.floor(amount / 2); continue; }
 
       if (d.vulnerable?.includes(type)) { vuln.push(type); total += amount * 2; continue; }
       total += amount;
@@ -269,7 +271,7 @@
     const dmg = D().roll(expr, { crit });
     const type = action.weapon?.type || action.damageType || "bludgeoning";
     battle.log(`${actor.name} ${crit ? "lands a critical hit on" : "hits"} ${what} with ${action.name}.`, { actor, detail: rollText });
-    damage(battle, d, { [type]: dmg.total }, { by: actor, detail: dmg.text });
+    damage(battle, d, { [type]: dmg.total }, { by: actor, detail: dmg.text, siege: !!action.tags?.includes("siege") });
     return { hit: true, crit, damage: dmg.total };
   }
 
@@ -286,7 +288,7 @@
       d.open = true;
       let cells;
       try { cells = action.areaCells(battle, actor, sel.point, actor) || []; } finally { d.open = was; }
-      if (cells.some(c => c.x === d.x && c.y === d.y)) damage(battle, d, parts, { by: actor, detail: `${action.name}: objects fail the save` });
+      if (cells.some(c => c.x === d.x && c.y === d.y)) damage(battle, d, parts, { by: actor, detail: `${action.name}: objects fail the save`, siege: !!action.tags?.includes("siege") });
     }
   }
 
@@ -300,7 +302,7 @@
     let cells;
     try { cells = action.areaCells(battle, actor, sel.point, actor) || []; } catch (e) { cells = []; } finally { for (const i of lifted) g.tiles[i] = "wall"; }
     const hit = new Set(cells.map(c => spellAt(g, c.x, c.y)).filter(o => o && objs.includes(o)));
-    for (const o of hit) damage(battle, o, parts, { by: actor, detail: `${action.name}: objects fail the save` });
+    for (const o of hit) damage(battle, o, parts, { by: actor, detail: `${action.name}: objects fail the save`, siege: !!action.tags?.includes("siege") });
   }
 
   function areaDamageProps(battle, action, actor, sel, parts) {
@@ -363,6 +365,7 @@
         if (d.kind !== "door") return "Not a door";
         if (!handles(actor)) return "Can't work a door";
         if (!heldFriend(actor, d)) return `Held fast (${d.immovable.name || "magic"})`;
+        if (d.commandOnly) return "It opens only at its owner's command";
         if (d.open) return occupied(battle, d) ? "Someone is in the doorway" : true;
         if (d.barred) return "Barred";
         if (d.locked || !arcaneFriend(battle, actor, d)) return "Locked";
@@ -399,6 +402,7 @@
       summary: () => "Dex (Sleight of Hand) with Thieves' Tools",
       check(battle, actor, d) {
         if (d.kind !== "door") return "Not a door";
+        if (d.commandOnly) return "It opens only at its owner's command";
         if (!d.locked && arcaneFriend(battle, actor, d)) return "Not locked";
 
         if (!arcaneFriend(battle, actor, d)) return "Arcane Lock: only magic opens it";
@@ -426,6 +430,7 @@
       check(battle, actor, d) {
         if (d.kind !== "door") return "Not a door";
         if (d.open) return "Already open";
+        if (d.commandOnly) return "It opens only at its owner's command";
         if (!shutTo(battle, actor, d)) return "Not locked or barred: just open it";
         if (R().isIncapacitated(actor)) return "Incapacitated";
         return true;

@@ -41,11 +41,15 @@
         "content/srd/items-leftovers.js",
         "content/srd/items-spells.js",
         "content/srd/items-finish.js",
+        "content/srd/items-objects.js",
         "content/srd/monsters-srd.js",
         "content/srd/monsters.js",
         "content/srd/monsters-swallow.js",
         "content/srd/monsters-shapeshift.js",
-        "content/srd/monsters-traits.js"
+        "content/srd/monsters-traits.js",
+        "content/srd/monsters-traits2.js",
+        "content/srd/monsters-traits3.js",
+        "content/srd/monsters-traits4.js"
       ],
       classes: [
         "content/srd/classes/fighter.js",
