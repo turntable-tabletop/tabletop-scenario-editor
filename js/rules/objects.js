@@ -488,6 +488,37 @@
 
   function actionsFor(battle) { return battle.grid.doors?.size ? ACTIONS : []; }
 
+  const strikeType = a => a.weapon?.type || a.damageType || "bludgeoning";
+
+  function damageFactor(d, type, siege = false) {
+    if ((d.immune || IMMUNE).includes(type) || (!siege && d.immuneUnlessSiege?.includes(type))) return 0;
+    if (d.resist === "all" || d.resist?.includes?.(type)) return 0.5;
+    return d.vulnerable?.includes(type) ? 2 : 1;
+  }
+
+  function bestStriker(battle, c, d, anywhere = false) {
+    const st = stats(d);
+    const per = a => D().chanceToMeet({ bonus: a.attackBonus(c), needed: st.ac, isAttack: true }) * D().average(a.damageExpr(c)) * damageFactor(d, strikeType(a), !!a.tags?.includes("siege")) * Math.max(1, c.attacksPerAction || 1);
+    const list = battle.actionsOf(c).filter(a => canStrike(a) && !a.tags?.includes("spell") && (anywhere || battle.canUse(c, a) === true && validStrike(battle, c, a, d) === true)).map(a => ({ a, per: per(a) })).filter(x => x.per > 0);
+    return list.sort((x, y) => y.per - x.per)[0] || null;
+  }
+
+  async function aiSmash(battle, c, o) {
+    let did = false;
+    for (let i = 0; i < 6 && o.hp > 0 && spellAt(battle.grid, o.x, o.y) === o && R().isActive(c) && !battle.over; i++) {
+      const best = bestStriker(battle, c, o);
+      if (!best) break;
+      await battle.perform(c, best.a, { targets: [], door: o });
+      did = true;
+      await battle.wait(250);
+    }
+    return did;
+  }
+
+  function smashCost(battle, c, o) {
+    const best = bestStriker(battle, c, o, true);
+    return best ? 20 + 30 * Math.ceil(o.hp / Math.max(1, best.per)) : null;
+  }
   async function aiBreakThrough(battle, c, d) {
     if (!d || d.open || !battle.grid.doorAt(d.x, d.y)) return false;
     const by = id => ACTIONS.find(a => a.id === id);
@@ -505,7 +536,7 @@
     const pickChance = d.kind === "door" && proficientTools(c) && !d.barred && arcaneFriend(battle, c, d) && handles(c) ? battle.checkChance(c, [{ ability: "dex", skill: "sleight-of-hand" }], st.pickDc) : 0;
     const weapons = battle.actionsOf(c).filter(a => canStrike(a) && !a.tags?.includes("spell") && battle.canUse(c, a) === true && validStrike(battle, c, a, d) === true);
     const hitChance = a => D().chanceToMeet({ bonus: a.attackBonus(c), needed: st.ac, isAttack: true });
-    const perAction = a => hitChance(a) * D().average(a.damageExpr(c)) * (IMMUNE.includes(a.weapon?.type) ? 0 : 1) * Math.max(1, c.attacksPerAction || 1);
+    const perAction = a => hitChance(a) * D().average(a.damageExpr(c)) * damageFactor(d, strikeType(a), !!a.tags?.includes("siege")) * Math.max(1, c.attacksPerAction || 1);
     const best = weapons.sort((a, b) => perAction(b) - perAction(a))[0];
     const attackShare = best ? Math.min(1, perAction(best) / Math.max(1, d.hp)) : 0;
     const check = d.kind === "portcullis" ? "portcullis-lift" : pickChance > forceChance ? "door-pick" : "door-force";
@@ -523,6 +554,6 @@
   Arena.Objects = {
     MATERIALS, LOCKS, GATES, PROPS, BRIDGES, IMMUNE, ACTIONS, door, portcullis, propAt, bridgeAt, spellAt, addSpellObject, moveSpellObject, removeSpellObject, underBridge, resolveCollapses, objectAt, name, stats, stateText, axis, sideOf, sideName,
     canOpen, opensOnTheWay, openOnTheWay, setOpen, shutTo, handles, reaches, occupied,
-    damage, canStrike, validStrike, strike, areaDamage, actionsFor, aiBreakThrough, pseudo
+    damage, damageFactor, canStrike, validStrike, strike, areaDamage, actionsFor, aiBreakThrough, aiSmash, smashCost, bestStriker, pseudo
   };
 })();

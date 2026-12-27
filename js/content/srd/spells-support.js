@@ -26,9 +26,10 @@
     s.run = async function (battle, actor, sel) {
       const slot = sel.slotLevel || o.level;
       const links = [];
+      const ch = this.choose || o.choose;
       for (const t of sel.targets) {
-        const opts = o.choose.options(battle, actor, t);
-        const pick = await battle.ask(actor, { title: o.name, text: o.choose.text(t), options: opts.map((x, i) => ({ ...x, primary: i === 0 })), ai: () => o.choose.ai(battle, actor, t) });
+        const opts = ch.options(battle, actor, t);
+        const pick = opts.length === 1 ? opts[0].id : await battle.ask(actor, { title: o.name, text: ch.text(t), options: opts.map((x, i) => ({ ...x, primary: i === 0 })), ai: () => ch.ai(battle, actor, t) });
         links.push({ target: t, effect: battle.addEffect(t, o.effect, { source: actor, data: o.data(pick, actor, slot) }) });
         battle.log(`${actor.name} casts ${o.name} on ${t.name} (${opts.find(x => x.id === pick)?.label || pick}).`, { actor });
       }

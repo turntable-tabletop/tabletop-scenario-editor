@@ -602,10 +602,13 @@
 
     const passDoor = grid.doors?.size && options.passDoor ? options.passDoor : null;
     const doorOk = (x, y) => { const d = grid.doorAt(x, y); return !!d && passDoor(d) != null; };
+    const passObject = grid.spellObjects?.size && options.passObject ? options.passObject : null;
+    const wallObject = (x, y) => { if (!passObject || grid.get(x, y) !== "wall") return null; const o = grid.spellObjects.get(y * grid.width + x); return o && o.solid && o.hp > 0 && passObject(o) != null ? o : null; };
     const enterable = (x, y, z) => footprint(x, y, size).every(c => grid.inBounds(c.x, c.y) &&
-      (grid.canHold(c.x, c.y, z) || (passDoor && grid.isClosedDoor(c.x, c.y) && grid.canHold(c.x, c.y, z, { throughDoors: true }) && doorOk(c.x, c.y))) && !blocks({ x: c.x, y: c.y, z, h }));
+      (grid.canHold(c.x, c.y, z) || (passDoor && grid.isClosedDoor(c.x, c.y) && grid.canHold(c.x, c.y, z, { throughDoors: true }) && doorOk(c.x, c.y)) || (z === 0 && !!wallObject(c.x, c.y))) && !blocks({ x: c.x, y: c.y, z, h }));
 
-    const doorCost = (x, y) => passDoor ? footprint(x, y, size).reduce((s, c) => s + (grid.isClosedDoor(c.x, c.y) ? passDoor(grid.doorAt(c.x, c.y)) || 0 : 0), 0) : 0;
+    const doorCost = (x, y) => (passDoor ? footprint(x, y, size).reduce((s, c) => s + (grid.isClosedDoor(c.x, c.y) ? passDoor(grid.doorAt(c.x, c.y)) || 0 : 0), 0) : 0)
+      + (passObject ? [...new Set(footprint(x, y, size).map(c => wallObject(c.x, c.y)).filter(Boolean))].reduce((s, o) => s + passObject(o), 0) : 0);
     const stoppable = (x, y, z) => footprint(x, y, size).every(c => !occupied({ x: c.x, y: c.y, z, h }));
 
     const ww = !!options.waterWalk;

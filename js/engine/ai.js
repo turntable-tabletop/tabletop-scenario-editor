@@ -276,6 +276,34 @@
       }
     }
 
+    if ([...(battle.grid.spellObjects?.values() || [])].some(o => o.solid && o.hp > 0) && !c._breakingIn) {
+      const route = battle.movementMapFor(c, 999, {
+        maxZ: Math.min(battle.grid.maxZ(size), top),
+        goal: (x, y, z) => gap(x, y, z) <= 5 && !G().footprint(x, y, size).some(k => battle.grid.get(k.x, k.y) === "wall"),
+        heuristic: (x, y, z) => Math.max(0, gap(x, y, z) - 5),
+        ...(battle.grid.doors?.size ? { passDoor: d => Arena.Objects.opensOnTheWay(battle, battle.doorOpener(c), d) ? 0 : 20 } : {}),
+        passObject: o => Arena.Objects.smashCost(battle, c, o)
+      });
+      if (route.reached) {
+        const path = route.pathTo(route.reached.x, route.reached.y, route.reached.z);
+
+        const stop = path.findIndex(p => G().footprint(p.x, p.y, size).some(k => battle.grid.get(k.x, k.y) === "wall"));
+        await battle.moveAlong(c, stop < 0 ? path : path.slice(0, stop));
+        if (!R().isActive(c) || battle.over) return;
+        const at = path.findIndex(p => p.x === c.x && p.y === c.y);
+        const next = path[at + 1] || (at < 0 ? path[0] : null);
+        const o = next && G().footprint(next.x, next.y, size).map(k => battle.grid.get(k.x, k.y) === "wall" ? Arena.Objects.spellAt(battle.grid, k.x, k.y) : null).find(Boolean);
+        if (o && c.turn.actionsLeft > 0) {
+          await Arena.Objects.aiSmash(battle, c, o);
+          if (battle.grid.get(next.x, next.y) !== "wall" && battle.movementLeft(c) > 0 && R().isActive(c) && !battle.over) {
+            c._breakingIn = true;
+            try { await advance(battle, c); } finally { c._breakingIn = false; }
+          }
+        }
+        return;
+      }
+    }
+
     const closest = () => {
       const map = battle.movementMapFor(c);
       let best = null;

@@ -171,7 +171,7 @@
       const cells = cs.filter(c => !(c.x === ds.x && c.y === ds.y)).map(c => ({ x: c.x, y: c.y }));
       if ((keep[side] ?? 100) <= 0) { for (const c of cells) g.set(c.x, c.y, "floor"); continue; }
       const obj = Arena.Objects.addSpellObject(b, {
-        name: `Instant Fortress (${side} wall)`, cells, ...towerStats, hp: keep[side] ?? 100, maxHp: 100, solid: true, side,
+        name: `Instant Fortress (${side} wall)`, cells, ...towerStats, hp: keep[side] ?? 100, maxHp: 100, solid: true, side, height: 30,
         text: "Adamantine tower wall: AC 20, 100 HP, Immunity to Bludgeoning, Piercing and Slashing damage except from siege equipment, Resistance to all other damage.",
         onBreak(bb) { for (const c of cells) if (bb.grid.get(c.x, c.y) === "wall") bb.grid.set(c.x, c.y, "floor"); bb.changed(); }
       });

@@ -95,8 +95,38 @@
         const z = battle.zones.find(x => x.id === e.data.zoneId);
         if (z) await shake(battle, c, z, e.data.dc);
       }
+    },
+    rubbleBuried: {
+      name: "Buried in rubble", tone: "bad", speedZero: true, condition: true, conditionKey: "restrained",
+      text: "Buried in the rubble of a collapsed structure: Restrained (Speed 0, attacks against it have Advantage, its own have Disadvantage, Disadvantage on Dexterity saves). An action and a DC 20 Strength (Athletics) check digs it out.",
+      attackerMods(ctx) { ctx.dis("attacker is buried"); },
+      targetMods(ctx) { ctx.adv("target is buried"); },
+      saveMods(ctx) { if (ctx.ability === "dex") ctx.dis("buried"); }
     }
   });
+
+  async function quakeStructures(battle, actor, zone, dc) {
+    const O = Arena.Objects, g = battle.grid;
+    const inArea = cells => cells.some(k => battle.inZone(zone, { x: k.x, y: k.y, z: 0, size: 1 }));
+    const walls = [...new Set(g.spellObjects?.values() || [])].filter(o => o.solid && o.hp > 0 && inArea(o.cells));
+    const doors = [...(g.doors?.values() || [])].filter(d => inArea([d]));
+    for (const d of doors) O.damage(battle, d, { bludgeoning: 50 }, { by: actor, detail: "Earthquake" });
+    for (const o of walls) {
+      O.damage(battle, o, { bludgeoning: 50 }, { by: actor, detail: "Earthquake" });
+      if (o.hp > 0) continue;
+      battle.log(`The ${o.name} collapses!`, { actor });
+      const reach = Math.max(5, Math.floor((o.height || 10) / 2));
+      for (const t of battle.combatants.filter(c => !c.dead && !R().isRemoved(c) && o.cells.some(k => battle.distance(c, { x: k.x, y: k.y, z: 0, size: 1 }) <= reach))) {
+        const sv = await battle.savingThrow(t, "dex", dc, { label: "Collapsing structure", by: actor });
+        const dmg = D().roll("12d6").total;
+        await battle.dealDamage(t, sv.success ? Math.floor(dmg / 2) : dmg, "bludgeoning", { attacker: actor, source: { name: "Collapsing structure" } });
+        if (sv.success || t.dead) continue;
+        if (!R().hasEffect(t, "prone")) battle.addEffect(t, "prone", { source: actor });
+        battle.addEffect(t, "rubbleBuried", { source: actor, data: { name: "Rubble", escape: [{ ability: "str", skill: "athletics", dc: 20, label: "Dig out" }] } });
+        battle.log(`${t.name} is buried in the rubble.`, { actor: t });
+      }
+    }
+  }
 
   async function shake(battle, actor, zone, dc) {
     battle.log("The ground heaves.", { actor });
@@ -106,6 +136,7 @@
       if (!R().hasEffect(t, "prone")) battle.addEffect(t, "prone", { source: actor });
       if (t.concentration) battle.endConcentration(t, "the earthquake");
     }
+    await quakeStructures(battle, actor, zone, dc);
   }
 
   async function telekinesisMove(battle, actor, t, dc, castBy) {
@@ -467,7 +498,7 @@
       estimate(battle, actor, sel) { return actor.concentration ? 0 : tkValue(battle, actor, sel.targets[0], this.casting(actor).dc) * 2; }
     },
     {
-      ...base({ name: "Earthquake", level: 8, concentration: true, text: "Concentration. The ground shakes in a 100-foot radius within 500 ft for 1 minute; it's Difficult Terrain. When you cast it and at the end of each of your turns, each creature on the ground there makes a Dexterity save; on a failure it falls Prone and its Concentration is broken. (Fissures and collapsing structures aren't simulated.)" }),
+      ...base({ name: "Earthquake", level: 8, concentration: true, text: "Concentration. The ground shakes in a 100-foot radius within 500 ft for 1 minute; it's Difficult Terrain. When you cast it and at the end of each of your turns, each creature on the ground there makes a Dexterity save; on a failure it falls Prone and its Concentration is broken. Structures in the area (doors and breakable walls) take 50 Bludgeoning damage each time; one that collapses makes creatures within half its height save (Dex) or take 12d6 Bludgeoning, fall Prone and be buried (DC 20 Strength (Athletics) action to dig out), half damage only on a success. (Fissures aren't simulated.)" }),
       ...areaMethods({ shape: "sphere", radius: 100, range: 500 }),
       tags: ["spell", "concentration", "zone"],
       summary(actor) { return `DC ${this.casting(actor).dc} DEX · Prone, lose Concentration`; },
