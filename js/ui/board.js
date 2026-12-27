@@ -64,6 +64,35 @@
     return g.floorFt?.(x, y) || 0;
   }
 
+  function drawnFt(g, x, y) {
+    const h = standFt(g, x, y), look = g.inBounds(x, y) && (g.theme || "plain") !== "plain" ? Arena.TileArt?.lookAt(g, x, y) : null;
+    if (view3.walls === "low" && look !== "tree" && look !== "dead-tree") return look === "merlons" ? h : h + 1;
+    if (look === "tree" || look === "dead-tree") return (g.floorFt?.(x, y) || 0) + (view3.walls === "low" ? 13 : 25);
+    if (look === "roof") return h + roofRise(standPieces(g).map.get(y * g.width + x));
+    if (look === "fireplace" || look === "merlons") return h + 3;
+    if (look === "stall" || look === "well") return h + 6;
+    return h;
+  }
+
+  const heads = { grid: null, rev: -1, key: "", room: [], tallest: 0 };
+  function measure(g) {
+    const key = view3.walls + (g.theme || "");
+    if (heads.grid === g && heads.rev === g.rev && heads.key === key && heads.siege === (g.siege?.length || 0)) return heads;
+    const W = g.width, H = g.height, room = [2, 2, 2, 2];
+    let tall = 12;
+    const add = (x, y, ft) => {
+      if (ft <= 0) return;
+      tall = Math.max(tall, ft);
+
+      [x + y, H - 1 - y + x, W - 1 - x + H - 1 - y, y + W - 1 - x].forEach((d, r) => { room[r] = Math.max(room[r], ft * ISO_FT - d / 2); });
+    };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) add(x, y, drawnFt(g, x, y));
+    for (const w of g.siege || []) add(w.x, w.y, (g.floorFt?.(w.x, w.y) || 0) + (w.type === "trebuchet" ? 18 : 7));
+    return Object.assign(heads, { grid: g, rev: g.rev, key, siege: g.siege?.length || 0, room, tallest: tall });
+  }
+  const headroom = (g, rot) => measure(g).room[rot];
+  const tallest = g => measure(g).tallest;
+
   const tokenPx = c => tokenSpan(c) * cellPx * (iso ? iso.k * 1.25 : 1);
 
   function tokenMid(c, at = c) {
@@ -305,7 +334,7 @@
     const availW = scrollEl.clientWidth - 16, availH = scrollEl.clientHeight - 16, size = G.boardSize(g);
     if (isoFor(g)) {
       const n = g.width + g.height;
-      return Math.max(MIN_CELL, Math.min(64, Math.floor(Math.min(availW / (n * ISO_K), availH / (n * ISO_K / 2 + 12 * ISO_FT * ISO_K)))));
+      return Math.max(MIN_CELL, Math.min(64, Math.floor(Math.min(availW / (n * ISO_K), availH / (n * ISO_K / 2 + headroom(g, view3.rot % 4) * ISO_K)))));
     }
     return Math.max(MIN_CELL, Math.min(64, Math.floor(Math.min(availW / size.w, availH / size.h))));
   }
@@ -331,7 +360,8 @@
     iso = null;
     if (isoFor(g)) {
       const rot = view3.rot % 4, W = g.width, H = g.height, odd = rot % 2 === 1;
-      iso = { W, H, rot, RW: odd ? H : W, RH: odd ? W : H, S: cellPx, k: ISO_K, top: Math.ceil(12 * ISO_FT * cellPx * ISO_K) };
+      iso = { W, H, rot, RW: odd ? H : W, RH: odd ? W : H, S: cellPx, k: ISO_K, top: 0 };
+      iso.top = Math.ceil(headroom(g, rot) * cellPx * ISO_K);
     }
     boardEl.style.setProperty("--cell", (iso ? cellPx * ISO_K * 1.25 : cellPx) + "px");
     const size = G.boardSize(g);
@@ -361,7 +391,8 @@
     const px = { left, top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
     if (iso) {
 
-      const cs = [[left, top], [right, top], [left, bottom + 12 * ISO_FT * cellPx * ISO_K], [right, bottom + 12 * ISO_FT * cellPx * ISO_K]].map(([a, b]) => fromPx(a, b));
+      const rise = tallest(g) * ISO_FT * cellPx * ISO_K;
+      const cs = [[left, top], [right, top], [left, bottom + rise], [right, bottom + rise]].map(([a, b]) => fromPx(a, b));
       const xs = cs.map(c => c.x), ys = cs.map(c => c.y);
       const box = { x0: Math.max(0, Math.floor(Math.min(...xs)) - 1), y0: Math.max(0, Math.floor(Math.min(...ys)) - 1),
         x1: Math.min(g.width - 1, Math.ceil(Math.max(...xs)) + 1), y1: Math.min(g.height - 1, Math.ceil(Math.max(...ys)) + 1) };
@@ -567,6 +598,7 @@
           if (themed && nb) Arena.TileArt.drawCell(ctx, g, nb[0], nb[1], S, dpr, x * S, y * S);
           continue;
         }
+        if (iso && themed && S >= 10 && t === "wall" && Arena.TileArt.lookAt(g, x, y) === "cave") { Arena.TileArt.bareFloor(ctx, g, x, y, S, dpr, x * S, y * S); continue; }
         if (themed && Arena.TileArt.drawCell(ctx, g, x, y, S, dpr, x * S, y * S) !== false) continue;
         if (t === "wall") {
           ctx.fillStyle = col.wall; ctx.fillRect(x * S, y * S, S, S);
@@ -601,7 +633,7 @@
     }
 
     if (!iso) drawSiege(g, view, S, (x, y) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S }));
-    drawLights(g, view, S, (x, y) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S }));
+    if (!(iso && themed && S >= 10)) drawLights(g, view, S, (x, y) => ({ x: (x + 0.5) * S, y: (y + 0.5) * S }));
     drawLight(app, view, S);
 
     for (const [k, f] of hl) {
@@ -620,6 +652,74 @@
 
   const SHAPED = new Set(["tower", "tree", "dead-tree", "bush", "stump", "barrel", "crate", "well", "fountain", "table", "chair", "log", "stall"]);
 
+  const PITCH = { thatch: 4.6, slate: 3.6, terracotta: 3.8, shingle: 4.2 };
+
+  const roofRise = b => b?.kind === "roof" ? roofShape(b).rise : 0;
+
+  function roofShape(b) {
+    if (b.shape) return b.shape;
+    const has = (x, y) => b.cells.has(y * 100000 + x), rect = b.cells.size === b.w * b.h;
+    const seed = ((b.x0 * 73856093) ^ (b.y0 * 19349663)) >>> 0;
+    const gable = rect && b.material !== "slate" && b.w !== b.h ? (b.w > b.h ? "x" : "y") : null;
+    const list = [...b.cells].map(k => [k % 100000, Math.floor(k / 100000)]);
+    const outside = [];
+    for (const [x, y] of list) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (!has(x + dx, y + dy)) outside.push([x + dx, y + dy]);
+    const dist = (x, y) => {
+      if (gable === "x") return Math.min(y - b.y0, b.y0 + b.h - y);
+      if (gable === "y") return Math.min(x - b.x0, b.x0 + b.w - x);
+      let best = Infinity;
+      for (const [ox, oy] of outside) best = Math.min(best, Math.max(ox - x, x - ox - 1, oy - y, y - oy - 1, 0));
+      return best;
+    };
+    const memo = new Map(), at = (x, y) => { const k = x * 4 + "," + y * 4; let v = memo.get(k); if (v === undefined) memo.set(k, v = dist(x, y)); return v; };
+    let far = 0;
+    const cells = new Map(), edges = new Map();
+    for (const [x, y] of list) {
+      const planes = new Map();
+      for (let j = 0; j < 2; j++) for (let i = 0; i < 2; i++) {
+        const X = x + i / 2, Y = y + j / 2, mid = [X + 0.25, Y + 0.25], q = [[X, Y], [X + 0.5, Y], [X + 0.5, Y + 0.5], [X, Y + 0.5]];
+        for (let k = 0; k < 4; k++) {
+          const p0 = q[k], p1 = q[(k + 1) % 4], d0 = at(...p0), d1 = at(...p1), dm = at(...mid);
+          far = Math.max(far, d0, d1, dm);
+
+          const ax = p1[0] - p0[0], ay = p1[1] - p0[1], bx = mid[0] - p0[0], by = mid[1] - p0[1], det = ax * by - ay * bx;
+          const gx = Math.round(((d1 - d0) * by - (dm - d0) * ay) / det), gy = Math.round(((dm - d0) * ax - (d1 - d0) * bx) / det);
+          const c = Math.round((d0 - gx * p0[0] - gy * p0[1]) * 4) / 4, key = `${gx},${gy},${c}`;
+          if (!planes.has(key)) planes.set(key, { gx, gy, c, tris: [] });
+          planes.get(key).tris.push([p0, p1, mid]);
+          for (const [s, t] of [[p0, p1], [p1, mid], [mid, p0]]) {
+            const flip = s[0] > t[0] || (s[0] === t[0] && s[1] > t[1]), [m, n] = flip ? [t, s] : [s, t], ek = m.join() + "|" + n.join();
+            const e = edges.get(ek);
+            if (!e) edges.set(ek, { m, n, key, cells: [[x, y]] }); else { e.other = key; e.cells.push([x, y]); }
+          }
+        }
+      }
+      cells.set(y * 100000 + x, { planes: [...planes.values()], lines: [] });
+    }
+
+    for (const e of edges.values()) {
+      if (!e.other || e.other === e.key) continue;
+      const mx = (e.m[0] + e.n[0]) / 2, my = (e.m[1] + e.n[1]) / 2, nx = (e.n[1] - e.m[1]) * 0.2, ny = (e.m[0] - e.n[0]) * 0.2;
+      const valley = dist(mx + nx, my + ny) + dist(mx - nx, my - ny) > 2 * dist(mx, my) + 0.001;
+      for (const [x, y] of e.cells) cells.get(y * 100000 + x).lines.push([e.m, e.n, valley]);
+    }
+    const k = Math.min(PITCH[b.material] || 4, 13 / far);
+    return (b.shape = { seed, gable, dist: at, cells, k, rise: far * k, front: frontage(b, has, seed), wall: gable || b.material === "thatch" ? "timber" : ["stone", "timber", "stone"][seed % 3],
+      trim: ["#7d3b32", "#3f6b74", "#51683a", "#8a6a2c"][(seed >> 3) % 4] });
+  }
+
+  function frontage(b, has, seed) {
+    const sides = [];
+    for (const k of b.cells) {
+      const x = k % 100000, y = (k - x) / 100000;
+      for (const [dx, dy] of [[0, 1], [1, 0], [0, -1], [-1, 0]]) if (!has(x + dx, y + dy)) sides.push({ x, y, dx, dy, edge: !has(x + dy, y + dx) + !has(x - dy, y - dx) });
+    }
+    const out = new Map();
+    for (const s of sides) out.set(`${s.x},${s.y},${s.dx},${s.dy}`, ((s.x * 7 + s.y * 13 + seed) % 5) === 0 ? "wall" : "window");
+    out.sides = sides;
+    return out;
+  }
+
   const LEAF = { tree: ["#9fb965", "#6e8c42", "#4a662e", "#2e4220"], bush: ["#a3b86a", "#728a45", "#506733", "#334726"] };
 
   const THIN = new Set(["fence", "crumbled", "merlons", "brick"]);
@@ -630,10 +730,10 @@
   }
 
   function shade(hex, f) {
-    const m = /^#([0-9a-f]{6})$/i.exec(hex);
-    if (!m) return hex;
-    const n = parseInt(m[1], 16), c = k => Math.max(0, Math.min(255, Math.round(((n >> k) & 255) * f)));
-    return `rgb(${c(16)},${c(8)},${c(0)})`;
+    const m = /^#([0-9a-f]{6})$/i.exec(hex), q = m ? null : /^rgb\((\d+),(\d+),(\d+)\)$/.exec(hex);
+    if (!m && !q) return hex;
+    const n = m ? parseInt(m[1], 16) : 0, parts = m ? [(n >> 16) & 255, (n >> 8) & 255, n & 255] : [+q[1], +q[2], +q[3]];
+    return `rgb(${parts.map(v => Math.max(0, Math.min(255, Math.round(v * f)))).join(",")})`;
   }
   let pieceIdx = { list: null, walls: "", map: new Map(), flat: [] };
   function standPieces(g) {
@@ -642,7 +742,7 @@
     const map = new Map(), flat = [];
     for (const p of list) {
       let up = false;
-      for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) if (standFt(g, x, y) > 0) { map.set(y * g.width + x, p); up = true; }
+      for (let y = p.y; y < p.y + p.h; y++) for (let x = p.x; x < p.x + p.w; x++) if (!(p.cells && !p.cells.has(y * 100000 + x)) && standFt(g, x, y) > 0) { map.set(y * g.width + x, p); up = true; }
       if (!up) flat.push(p);
     }
     return (pieceIdx = { list, walls: view3.walls, map, flat });
@@ -660,17 +760,32 @@
       ctx.beginPath(); ctx.arc(m.x * S, m.y * S, tokenSpan(c) * S * (c.z > 0 ? 0.3 : 0.42), 0, Math.PI * 2); ctx.fill();
     }
 
+    if (themed) {
+      ctx.beginPath();
+      const [r0, r1] = rotBack(1, 0), [z0, z1] = rotBack(0, 0), sx = r0 - z0, sy = r1 - z1;
+      for (let y = view.y0; y <= view.y1; y++) for (let x = view.x0; x <= view.x1; x++) {
+        const nx = x + sx, ny = y + sy;
+        if (!g.inBounds(nx, ny) || standFt(g, nx, ny) > 0) continue;
+        const h = standFt(g, x, y);
+        if (h < 2.5 || Arena.TileArt.lookAt(g, x, y) === "cave" || SHAPED.has(Arena.TileArt.lookAt(g, x, y)) || isThinWall(g, x, y) && !(g.floorFt?.(x, y) > 0)) continue;
+        const w = Math.min(0.85, 0.2 + h * 0.035);
+        if (g.roundCorners && Arena.TileArt.isRoundable(g, x, y) && Arena.TileArt.roundedCorners(g, x, y)) ctx.rect(x * S, y * S, S, S);
+        ctx.rect((sx < 0 ? nx + 1 - w : nx) * S, (sy < 0 ? ny + 1 - w : ny) * S, (sx ? w : 1) * S, (sy ? w : 1) * S);
+      }
+      ctx.fillStyle = "rgba(20,16,40,.2)"; ctx.fill();
+    }
+
     const looks = [];
     if (app.hoverCell) looks.push(app.hoverCell);
     for (const c of app.creatures()) if (!c.dead && !hiddenFromPlayer(app, c)) for (const f of G.footprint(c.x, c.y, c.size)) looks.push(f);
-    const reach = Math.ceil((view3.walls === "low" ? 2.5 : 10) * ISO_FT * 2);
+    const reach = Math.min(8, Math.ceil(tallest(g) * ISO_FT * 2));
     const clear = new Set();
     for (const f of looks) {
       const [u, v] = rotFwd(f.x + 0.5, f.y + 0.5);
       for (let i = 0; i <= reach; i++) for (let j = 0; j <= reach; j++) {
         if (!(i + j) || Math.abs(i - j) > 1 || i + j > reach) continue;
         const [x, y] = rotBack(u + i, v + j).map(Math.floor);
-        clear.add(y * g.width + x);
+        if (i + j <= Math.ceil(drawnFt(g, x, y) * ISO_FT * 2)) clear.add(y * g.width + x);
       }
     }
 
@@ -685,8 +800,24 @@
         continue;
       }
       if (!pc && isThinWall(g, x, y)) { items.push({ d: depthOf(x + 0.5, y + 0.5), see: clear.has(y * g.width + x), draw: () => thinWall(x, y) }); continue; }
-      const h = standFt(g, x, y);
-      if (h > 0) items.push({ d: depthOf(x + 0.5, y + 0.5), see: clear.has(y * g.width + x), draw: () => block(x, y, h, 0, pc) });
+      const h = standFt(g, x, y), look = SP ? Arena.TileArt.lookAt(g, x, y) : null, add = draw => items.push({ d: depthOf(x + 0.5, y + 0.5), see: clear.has(y * g.width + x), draw });
+      if (look && Arena.TileArt.BRIDGES.has(look) && h <= 0) add(() => railings(x, y));
+      if (h <= 0) continue;
+      const low = view3.walls === "low", wall = g.get(x, y) === "wall";
+      if (pc?.kind === "roof" && !low) {
+        add(() => house(x, y, pc));
+        if (pc.chimney && pc.chimney[0] === x && pc.chimney[1] === y) items.push({ d: depthOf(x + 0.5, y + 0.5) + 0.01, see: clear.has(y * g.width + x), draw: () => chimney(pc) });
+      } else if (pc?.kind === "fireplace") add(() => { woodOrBlock(x, y, h); fireplace(x, y, h, pc); });
+      else if (look === "counter") add(() => counter3(x, y));
+      else if (look === "stairs") add(() => stairs(x, y, h));
+      else if (look === "cave" && wall) add(() => rock(x, y, h));
+      else if (look === "wood" && wall) add(() => woodWall(x, y, h));
+      else if (look === "battlement" || (look && !pc && !wall && g.get(x, y) !== "low")) add(() => masonry(x, y, h));
+      else add(() => block(x, y, h, 0, pc));
+    }
+    if (SP && g.lights?.size) for (const l of g.lights.values()) {
+      if (l.x < view.x0 || l.x > view.x1 || l.y < view.y0 || l.y > view.y1) continue;
+      items.push({ d: depthOf(l.x + 0.5, l.y + 0.5) + (g.isWall(l.x, l.y) ? 1.02 : 0.005), see: false, draw: () => lamp(l) });
     }
     if (g.doors?.size) for (const dr of g.doors.values()) {
       if (dr.x < view.x0 || dr.x > view.x1 || dr.y < view.y0 || dr.y > view.y1) continue;
@@ -709,10 +840,14 @@
 
     function block(x, y, h, zb = 0, pc = null, from = null) {
       const [u, v] = rotFwd(x + 0.5, y + 0.5).map(Math.floor), [ax, ay] = from || [x, y];
+      if (SP && Arena.TileArt.lookAt(g, ax, ay) === "wood" && g.get(ax, ay) === "wall") return woodWall(x, y, h, zb);
       const up = (a, b) => isoPt(a, b, h), dn = (a, b) => isoPt(a, b, zb);
 
       const stone = themed && (Arena.TileArt.lookAt(g, ax, ay) === "battlement" || (g.floorFt?.(x, y) || 0) > 0);
       const sideArt = () => {
+        if (pc?.kind === "roof") { ctx.fillStyle = "#b7ae9d"; ctx.fillRect(0, 0, S, S); return; }
+
+        ctx.fillStyle = (themed && Arena.TileArt.flat(Arena.TileArt.lookAt(g, ax, ay))) || col.wall; ctx.fillRect(-0.7, 0, S + 1.4, S);
         if (!stone) return art(ax, ay);
         ctx.fillStyle = "#9a958c"; ctx.fillRect(0, 0, S, S);
         ctx.fillStyle = "rgba(40,36,30,.22)";
@@ -720,8 +855,8 @@
         for (let i = 1; i < rows; i++) ctx.fillRect(0, i * S / rows - 0.5, S, 1);
         for (let i = 0; i < rows; i++) ctx.fillRect(((i % 2) * 0.5 + 0.25) * S, i * S / rows, 1, S / rows);
       };
-      if (hAt(u + 1, v) < h) { onto(up(u + 1, v), up(u + 1, v + 1), dn(u + 1, v)); sideArt(); ctx.fillStyle = "rgba(10,8,20,.3)"; ctx.fillRect(0, 0, S, S); }
-      if (hAt(u, v + 1) < h) { onto(up(u, v + 1), up(u + 1, v + 1), dn(u, v + 1)); sideArt(); ctx.fillStyle = "rgba(10,8,20,.5)"; ctx.fillRect(0, 0, S, S); }
+      if (hAt(u + 1, v) < h) { onto(up(u + 1, v), up(u + 1, v + 1), dn(u + 1, v)); sideArt(); ctx.fillStyle = "rgba(10,8,20,.46)"; ctx.fillRect(-0.7, 0, S + 1.4, S); }
+      if (hAt(u, v + 1) < h) { onto(up(u, v + 1), up(u + 1, v + 1), dn(u, v + 1)); sideArt(); ctx.fillStyle = "rgba(10,8,20,.24)"; ctx.fillRect(-0.7, 0, S + 1.4, S); }
       ctx.setTransform(lift(h));
       ctx.save(); ctx.translate(x * S, y * S); art(ax, ay);
       if (pc) { ctx.beginPath(); ctx.rect(0, 0, S, S); ctx.clip(); Arena.TileArt.drawPiece(ctx, pc, (pc.x - x) * S, (pc.y - y) * S, S); }
@@ -736,8 +871,8 @@
       const P = (u, v, z) => isoPt(u, v, z);
       ctx.setTransform(D);
       ctx.strokeStyle = "rgba(20,14,8,.45)"; ctx.lineWidth = Math.max(0.5, s / 60); ctx.lineJoin = "round";
-      poly([P(u1, v0, zb), P(u1, v1, zb), P(u1, v1, zt), P(u1, v0, zt)], shade(colour, 0.78));
-      poly([P(u0, v1, zb), P(u1, v1, zb), P(u1, v1, zt), P(u0, v1, zt)], shade(colour, 0.6));
+      poly([P(u1, v0, zb), P(u1, v1, zb), P(u1, v1, zt), P(u1, v0, zt)], shade(colour, 0.62));
+      poly([P(u0, v1, zb), P(u1, v1, zb), P(u1, v1, zt), P(u0, v1, zt)], shade(colour, 0.84));
       poly([P(u0, v0, zt), P(u1, v0, zt), P(u1, v1, zt), P(u0, v1, zt)], top || shade(colour, 1.08));
     }
     function poly(pts, fill) {
@@ -841,78 +976,132 @@
 
       const f = { n: [0, 1], e: [-1, 0], s: [0, -1], w: [1, 0] }[w.facing] || [0, 1], r = [-f[1], f[0]];
       const L = (a, b, z = 0) => [cx + r[0] * a + f[0] * b, cy + r[1] * a + f[1] * b, base + z];
-      const lbox = (a0, a1, b0, b1, zb, zt, colour, top) => { const p = L(a0, b0), q = L(a1, b1); return [p[0], p[1], q[0], q[1], base + zb, base + zt, colour, top]; };
-      const wood = "#a87a4a", dark = "#5c3c20", iron = "#4b5560", list = [];
-      const wheels = (a, b, rad) => { for (const sa of [-1, 1]) for (const sb of [-1, 1]) list.push(lbox(sa * a - 0.06, sa * a + 0.06, sb * b - rad, sb * b + rad, 0, rad * 4.5, "#3a2a1c")); };
+      const lbox = (a0, a1, b0, b1, zb, zt, colour, top) => { const p = L(a0, b0), q = L(a1, b1); return [Math.min(p[0], q[0]), Math.min(p[1], q[1]), Math.max(p[0], q[0]), Math.max(p[1], q[1]), base + zb, base + zt, colour, top]; };
+      const wood = "#a5784a", dark = "#6a4728", iron = "#4b5560", rope = "#cdb98c";
+      const near = facesUs(...r) ? 1 : -1;
+      const front = facesUs(...f) ? 1 : -1;
+      const wheels = (a, bs, rad, side) => bs.slice().sort((p, q) => (p - q) * front).forEach(b => wheel(L(side * a, b, rad * 5), ...r, rad));
+      const shadow = (a, b) => { ctx.setTransform(D); ctx.fillStyle = "rgba(0,0,0,.2)"; ctx.strokeStyle = "transparent"; poly([L(-a, -b), L(a, -b), L(a, b), L(-a, b)].map(p => P3(...p)), "rgba(0,0,0,.2)"); };
       const ready = Sg?.ready ? Sg.ready(w) : false;
       switch (w.type) {
         case "ballista": {
-          wheels(0.62, 0.45, 0.2);
-          list.push(lbox(-0.5, 0.5, -0.7, 0.7, 0.5, 1.3, wood), lbox(-0.07, 0.07, -0.85, 0.6, 1.3, 1.75, dark));
-          boxes(list);
+          shadow(0.62, 0.85);
+          wheels(0.52, [0.3], 0.33, -near);
 
-          const bow = [L(-0.8, -0.35, 2), L(-0.42, -0.68, 2), L(0, -0.78, 2), L(0.42, -0.68, 2), L(0.8, -0.35, 2)];
-          for (let i = 0; i < bow.length - 1; i++) line3(bow[i], bow[i + 1], 0.06, "#3b2a1a");
-          const nock = L(0, ready ? 0.35 : -0.55, 1.85);
-          line3(bow[0], nock, 0.015, "#d8d0bc"); line3(bow[4], nock, 0.015, "#d8d0bc");
-          if (w.prep >= 1) line3(L(0, 0.3, 1.85), L(0, -1.0, 1.85), 0.03, "#c9c1ad");
+          tube(L(0, 0.95, 0.4), L(0, -0.15, 1.9), 0.07, 0.09, dark);
+          tube(L(-0.5, 0.1, 1.65), L(0.5, 0.1, 1.65), 0.05, 0.05, dark);
+          for (const a of [-0.2 * near, 0.2 * near]) beam3(L(a, 0.1, 1.7), L(a, -0.45, 3), 0.07, dark);
+          const stock = () => { tube(L(0, 0.9, 3), L(0, -0.75, 4.3), 0.085, 0.085, wood, "#c79a66"); line3(L(0, 0.85, 3.5), L(0, -0.72, 4.75), 0.03, shade(wood, 0.5)); };
+          const frame = () => {
+            for (const a of [-0.3 * near, 0.3 * near]) drum(...L(a, -0.45).slice(0, 2), 0.085, base + 3.1, base + 6, rope, "#8f7d55");
+            boxes([lbox(-0.44, 0.44, -0.54, -0.36, 2.7, 3.15, wood)]); boxes([lbox(-0.44, 0.44, -0.54, -0.36, 5.9, 6.35, wood)]);
+          };
+          const tips = [-1, 1].map(k => L(k * 1.12, ready ? -0.2 : -0.6, 4.7)), nock = L(0, ready ? 0.5 : -0.5, ready ? 3.6 : 4.4);
+          const arm = k => { const t = tips[k < 0 ? 0 : 1], m = L(k * 0.74, -0.62, 4.75); beam3(L(k * 0.3, -0.45, 4.6), m, 0.11, "#c08d55"); beam3(m, t, 0.075, "#c08d55"); };
+          arm(-near);
+          const parts = [stock, frame]; if (front > 0) parts.reverse();
+          parts[0](); parts[1]();
+          if (w.prep >= 1) {
+            beam3(L(0, ready ? 0.5 : 0.1, ready ? 3.9 : 4.2), L(0, -1.02, 5.05), 0.035, "#d8c7a0");
+            const h0 = L(0, -1.24, 5.2), h1 = L(-0.08, -0.98, 5), h2 = L(0.08, -0.98, 5); face([h0, h1, L(0, -0.94, 5), h2], "#5b646e");
+          }
+          wheels(0.52, [0.3], 0.33, near);
+          arm(near);
+          for (const t of tips) line3(t, nock, 0.022, "#efe6cc");
           return;
         }
-        case "cannon":
-          wheels(0.5, 0.35, 0.3);
-          list.push(lbox(-0.35, 0.35, -0.5, 0.8, 0.8, 1.4, wood), lbox(-0.2, 0.2, -0.95, 0.55, 1.4, 2.2, "#2f353c"));
-          return boxes(list);
+        case "cannon": {
+          shadow(0.55, 0.85);
+          wheels(0.42, [-0.05], 0.36, -near);
+          boxes([lbox(-0.24, 0.24, -0.3, 0.5, 1.3, 2, wood)]);
+          tube(L(0, 0.95, 0.4), L(0, 0.2, 1.7), 0.08, 0.1, dark);
+          const muzzle = tube(L(0, 0.5, 2.6), L(0, -0.95, 3.3), 0.2, 0.14, "#4a4f57", front < 0 ? "#565c65" : "#3f444b");
+          for (const b of [0.3, -0.25]) line3(L(-0.2, b, 2.7 - b * 0.5), L(0.2, b, 2.7 - b * 0.5), 0.04, "#7d6a3a");
+          if (front < 0) { ctx.setTransform(D); ctx.strokeStyle = "transparent"; poly(ring(muzzle.b, muzzle.dx, muzzle.dy, 0.085), "#15171a"); }
+          return void wheels(0.42, [-0.05], 0.36, near);
+        }
         case "lightning": {
-          boxes([lbox(-0.3, 0.3, -0.3, 0.3, 0, 1.2, iron)]);
-          const [x, y] = L(0, 0); drum(x, y, 0.15, base + 1.2, base + 2.8, "#b87333", "#d4955a");
-          return void drum(x, y, 0.1, base + 2.8, base + 3.3, "#6fb4e8", "#a8d8ff");
+          const [x, y] = L(0, 0);
+          for (const [a, b] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]]) beam3(L(a, b, 0), L(0, 0, 1.6), 0.06, iron);
+          drum(x, y, 0.2, base + 1.4, base + 1.8, iron, "#6a7480"); drum(x, y, 0.1, base + 1.8, base + 3.6, "#8a5a2c", "#d4955a");
+          for (const z of [2.1, 2.6, 3.1]) drum(x, y, 0.15, base + z, base + z + 0.22, "#c9803f", "#e0a060");
+          const p = P3(x, y, base + 4.5), q = 0.14 * s * 1.4; ctx.setTransform(D);
+          const o = ctx.createRadialGradient(p.x - q * 0.3, p.y - q * 0.3, 0, p.x, p.y, q); o.addColorStop(0, "#f2fbff"); o.addColorStop(0.5, "#8cc8f5"); o.addColorStop(1, "#3a78b8");
+          ctx.fillStyle = o; ctx.beginPath(); ctx.arc(p.x, p.y, q, 0, Math.PI * 2); ctx.fill();
+          return;
         }
         case "mangonel": case "keg": {
-          wheels(0.62, 0.5, 0.2);
-          list.push(lbox(-0.55, 0.55, -0.75, 0.75, 0.5, 1.2, wood));
-          for (const sa of [-0.42, 0.42]) list.push(lbox(sa - 0.06, sa + 0.06, -0.2, -0.08, 1.2, 4.2, dark));
-          list.push(lbox(-0.48, 0.48, -0.2, -0.08, 4, 4.4, dark));
-          boxes(list);
+          shadow(0.65, 0.9);
+          wheels(0.6, [-0.55, 0.55], 0.22, -near);
 
-          const pivot = L(0, 0.35, 1.5), tip = ready ? L(0, 0.95, 1.4) : L(0, -0.25, 4.2);
-          line3(pivot, tip, 0.08, "#6e4a2a");
-          const [x, y, z] = tip;
-          if (w.type === "keg" && w.prep >= 1) drum(x, y, 0.13, z, z + 0.9, "#7d5330", "#9b7048");
-          else drum(x, y, 0.14, z - 0.2, z + 0.3, "#5c3c20", w.prep >= 1 ? "#8d8a84" : "#3a2a1c");
-          return;
+          const sideTimber = a => tube(L(a, -0.85, 1.5), L(a, 0.85, 1.5), 0.085, 0.085, wood, "#c79a66");
+          sideTimber(-0.42 * near);
+          const cross = [-0.75, 0.75, 0.3].sort((p, q) => (p - q) * front); for (const b of cross) tube(L(-0.42, b, 1.5), L(0.42, b, 1.5), b === 0.3 ? 0.11 : 0.06, b === 0.3 ? 0.11 : 0.06, b === 0.3 ? rope : dark);
+          const uprights = () => {
+            for (const a of [-0.42 * near, 0.42 * near]) { beam3(L(a, 0.35, 1.7), L(a, -0.22, 6.6), 0.055, dark); boxes([lbox(a - 0.06, a + 0.06, -0.31, -0.19, 1.6, 7, wood)]); }
+            tube(L(-0.52, -0.25, 6.8), L(0.52, -0.25, 6.8), 0.07, 0.07, dark); tube(L(-0.2, -0.17, 6.8), L(0.2, -0.17, 6.8), 0.1, 0.1, "#b5a07a");
+          };
+          const pivot = L(0, 0.3, 1.6), tip = ready ? L(0, 1.08, 2.4) : L(0, -0.02, 8.6), arm = () => {
+            beam3(pivot, tip, 0.1, "#8a5f38"); const [x, y, z] = tip;
+            if (w.type === "keg" && w.prep >= 1) drum(x, y, 0.15, z, z + 1.1, "#7d5330", "#6d9a4a");
+            else { drum(x, y, 0.17, z - 0.2, z + 0.3, dark, "#3a2a1c"); if (w.prep >= 1) { const p = P3(x, y, z + 0.75), q = 0.15 * s * 1.4; ctx.setTransform(D); const o = ctx.createRadialGradient(p.x - q * 0.4, p.y - q * 0.4, 0, p.x, p.y, q); o.addColorStop(0, "#c2bdb3"); o.addColorStop(1, "#67635b"); ctx.fillStyle = o; ctx.beginPath(); ctx.arc(p.x, p.y, q, 0, Math.PI * 2); ctx.fill(); } }
+          };
+          if (front > 0) { uprights(); arm(); } else { arm(); uprights(); }
+          sideTimber(0.42 * near);
+          return void wheels(0.6, [-0.55, 0.55], 0.22, near);
         }
         case "trebuchet": {
-          for (const sa of [-0.75, 0.75]) list.push(lbox(sa - 0.12, sa + 0.12, -1.35, 1.35, 0, 0.6, dark));
-          for (const sb of [-1.1, 1.1]) list.push(lbox(-0.85, 0.85, sb - 0.1, sb + 0.1, 0, 0.5, dark));
-          boxes(list);
-          for (const sa of [-0.75, 0.75]) { line3(L(sa, -0.95, 0.6), L(sa, 0, 9), 0.12, "#6e4a2a"); line3(L(sa, 0.95, 0.6), L(sa, 0, 9), 0.12, "#6e4a2a"); }
-          line3(L(-0.85, 0, 9), L(0.85, 0, 9), 0.08, "#3a2a1c");
+          shadow(0.95, 1.4);
+          const sill = a => tube(L(a, -1.4, 0.45), L(a, 1.4, 0.45), 0.1, 0.1, wood, "#c79a66"), legs = a => {
+            for (const b of [-1.05, 1.05]) beam3(L(a, b, 0.6), L(a, 0, 9.2), 0.11, wood);
+            beam3(L(a, 0, 0.6), L(a, 0, 9.2), 0.08, dark); beam3(L(a, -0.62, 4.1), L(a, 0.62, 4.1), 0.07, dark);
+          };
+          sill(-0.7 * near);
+          for (const b of [-1.2, 0, 1.2].sort((p, q) => (p - q) * front)) tube(L(-0.85, b, 0.4), L(0.85, b, 0.4), 0.075, 0.075, dark);
+          legs(-0.7 * near);
 
-          const pivot = L(0, 0, 9), tip = ready ? L(0, 1.4, 1.2) : L(0, -1.25, 16), cw = ready ? L(0, -0.55, 12.5) : L(0, 0.5, 5.8);
-          line3(cw, tip, 0.1, "#6e4a2a");
-          boxes([[cw[0] - 0.3, cw[1] - 0.3, cw[0] + 0.3, cw[1] + 0.3, cw[2] - 1.6, cw[2] + 0.4, "#5a5550"]]);
-          if (w.prep >= 1) drum(tip[0], tip[1], 0.12, tip[2] - 0.2, tip[2] + 0.4, "#8d8a84", "#a29d93");
-          return void pivot;
+          const tip = ready ? L(0, 1.4, 1.4) : L(0, -1.15, 16), hang = ready ? L(0, -0.5, 12) : L(0, 0.4, 6.8), cw = [hang[0], hang[1], hang[2] - 0.6];
+          tube(L(-0.8, 0, 9.2), L(0.8, 0, 9.2), 0.06, 0.06, iron);
+          line3(hang, tip, 0.135, shade(dark, 0.55)); line3(hang, L(0, 0, 9.4), 0.11, "#8a5f38"); line3(L(0, 0, 9.4), tip, 0.085, "#8a5f38");
+          for (const t of [0.3, 0.5, 0.7]) { const q = [0, 1, 2].map(i => hang[i] + (tip[i] - hang[i]) * t); line3([q[0], q[1], q[2] - 0.35], [q[0], q[1], q[2] + 0.35], 0.05, rope); }
+          prism([[cw[0] - 0.33, cw[1] - 0.33], [cw[0] + 0.33, cw[1] - 0.33], [cw[0] + 0.33, cw[1] + 0.33], [cw[0] - 0.33, cw[1] + 0.33]], cw[2] - 2.8, cw[2], wood, { top: "#6b665e", side: len => { bar(0, 0, len, 2.8, wood); for (const z of [0.7, 1.4, 2.1]) bar(0, z, len, hairZ, "rgba(30,16,6,.5)"); bar(0, 0, 0.07, 2.8, iron); bar(len - 0.07, 0, 0.07, 2.8, iron); } });
+
+          const stone = ready ? L(0, 0.75, 0.9) : L(0, -1.45, 13.4);
+          line3(tip, stone, 0.025, rope);
+          if (w.prep >= 1) { const p = P3(...stone), q = 0.16 * s * 1.4; ctx.setTransform(D); const o = ctx.createRadialGradient(p.x - q * 0.4, p.y - q * 0.4, 0, p.x, p.y, q); o.addColorStop(0, "#c2bdb3"); o.addColorStop(1, "#67635b"); ctx.fillStyle = o; ctx.beginPath(); ctx.arc(p.x, p.y, q, 0, Math.PI * 2); ctx.fill(); }
+          legs(0.7 * near);
+          return void sill(0.7 * near);
         }
         case "ram": {
-          wheels(0.6, 0.55, 0.22);
-          list.push(lbox(-0.55, 0.55, -0.8, 0.8, 0.5, 0.8, wood));
-          for (const sa of [-0.55, 0.55]) for (const sb of [-0.75, 0.75]) list.push(lbox(sa - 0.05, sa + 0.05, sb - 0.05, sb + 0.05, 0.8, 3.6, dark));
-          list.push(lbox(-0.12, 0.12, -1.05, 0.6, 2.2, 2.6, "#6e4a2a"), lbox(-0.17, 0.17, -1.18, -0.98, 2.05, 2.75, iron));
-          boxes(list);
+          shadow(0.7, 0.95);
+          wheels(0.62, [-0.55, 0.55], 0.24, -near);
+          boxes([lbox(-0.55, 0.55, -0.85, 0.85, 1, 1.4, wood)]);
+          const post = a => { for (const b of [-0.78, 0.78]) boxes([lbox(a - 0.05, a + 0.05, b - 0.05, b + 0.05, 1.4, 4.6, dark)]); };
+          post(-0.52 * near);
+          const log = tube(L(0, 0.75, 2.7), L(0, -1.0, 2.7), 0.13, 0.13, "#8a5f38", "#c79a66");
+          void log; tube(L(0, -0.92, 2.7), L(0, -1.25, 2.7), 0.16, 0.09, iron, "#6a7480");
+          for (const b of [-0.5, 0.4]) { line3(L(-0.13, b, 2.9), L(0, b, 5.4), 0.025, rope); line3(L(0.13, b, 2.9), L(0, b, 5.4), 0.025, rope); }
+          post(0.52 * near);
 
-          const roof = "#7a5a3a", slopes = [[-1, shade(roof, 0.75)], [1, roof]].map(([k, colour]) => ({ k, colour, d: depthOf(...L(k * 0.3, 0)) }));
-          slopes.sort((p, q) => p.d - q.d);
-          for (const { k, colour } of slopes) face([L(k * 0.65, -0.88, 3.5), L(0, -0.88, 5.4), L(0, 0.88, 5.4), L(k * 0.65, 0.88, 3.5)], colour);
-          return;
+          const hide = "#9a7650";
+          for (const k of [-near, near]) {
+            const n = 5, c = shade(hide, sun(r[0] * k, r[1] * k) * 1.05);
+            for (let i = 0; i < n; i++) { const j = front > 0 ? i : n - 1 - i, b0 = -0.95 + j * 1.9 / n, b1 = b0 + 1.9 / n; face([L(k * 0.7, b0, 4.1), L(0, b0, 6.4), L(0, b1, 6.4), L(k * 0.7, b1, 4.1)], shade(c, 0.94 + 0.12 * hash(j, k))); }
+          }
+          line3(L(0, -0.97, 6.4), L(0, 0.97, 6.4), 0.05, dark);
+          face([L(-0.68, 0.95 * front, 4.1), L(0, 0.95 * front, 6.4), L(0.68, 0.95 * front, 4.1), L(0, 0.95 * front, 5.6)], shade(dark, 0.9));
+          return void wheels(0.62, [-0.55, 0.55], 0.24, near);
         }
         case "cauldron": {
-          for (const sa of [-0.6, 0.6]) list.push(lbox(sa - 0.06, sa + 0.06, -0.06, 0.06, 0, 6, dark));
-          list.push(lbox(-0.66, 0.66, -0.05, 0.05, 6, 6.35, dark));
-          boxes(list);
-          const [x, y] = L(0, 0);
-          line3(L(-0.2, 0, 4), L(0, 0, 6), 0.015, "#3c3d40"); line3(L(0.2, 0, 4), L(0, 0, 6), 0.015, "#3c3d40");
-          return void drum(x, y, 0.35, base + 2.6, base + 4, "#2f2f33", w.prep > 0 ? "#d2662a" : "#1b1b1e");
+          shadow(0.75, 0.4);
+          for (const a of [-0.65 * near, 0.65 * near]) for (const b of [-0.35 * front, 0.35 * front]) beam3(L(a, b, 0), L(a, 0, 6.4), 0.08, dark);
+          tube(L(-0.78, 0, 6.4), L(0.78, 0, 6.4), 0.06, 0.06, wood);
+          const [x, y] = L(0, 0), hot = w.prep > 0;
+          for (const a of [-0.32, 0.32]) line3(L(a, 0, 4.4), L(a * 0.3, 0, 6.2), 0.03, "#3c3d40");
+          drum(x, y, 0.24, base + 2, base + 2.6, "#2b2b2f"); drum(x, y, 0.36, base + 2.5, base + 4.2, "#36363b"); drum(x, y, 0.4, base + 4.2, base + 4.5, "#45464c", "#45464c");
+          const p = P3(x, y, base + 4.5), q = 0.33 * s * Math.SQRT2; ctx.setTransform(D); ctx.fillStyle = hot ? "#e07a2e" : "#17171a"; ctx.beginPath(); ctx.ellipse(p.x, p.y, q, q / 2, 0, 0, Math.PI * 2); ctx.fill();
+          if (hot) { ctx.fillStyle = "#ffd27a"; for (const [a, b, m] of [[-0.3, 0.1, 0.1], [0.2, -0.2, 0.13], [0.35, 0.2, 0.08]]) { ctx.beginPath(); ctx.ellipse(p.x + a * q, p.y + b * q, m * q, m * q * 0.6, 0, 0, Math.PI * 2); ctx.fill(); } }
+          return;
         }
         default:
           return boxes([lbox(-hs * 0.8, hs * 0.8, -hs * 0.8, hs * 0.8, 0, 2, wood)]);
@@ -922,6 +1111,19 @@
     function shapedPiece(pc) {
       const cx = pc.x + pc.w / 2, cy = pc.y + pc.h / 2, base = g.floorFt?.(pc.x, pc.y) || 0, low = view3.walls === "low";
       const big = pc.w >= 2, seed = pc.x * 31 + pc.y * 17 + (pc.v || 0);
+
+      const basin = (r, h, water, drop) => {
+        groundShadow(cx, cy, base, r * 1.06);
+        const d = drum(cx, cy, r, base, base + h, STONE, shade(STONE, 1.16));
+        ctx.save(); ctx.beginPath(); ctx.ellipse(d.b.x, d.b.y, d.rx * 0.8, d.ry * 0.8, 0, 0, Math.PI * 2); ctx.clip();
+        ctx.fillStyle = shade(STONE, 0.6); ctx.fillRect(d.b.x - d.rx, d.b.y - d.ry, d.rx * 2, d.ry * 2);
+        const y = d.b.y + drop * ISO_FT * s; ctx.fillStyle = water; ctx.beginPath(); ctx.ellipse(d.b.x, y, d.rx * 0.8, d.ry * 0.8, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "rgba(230,244,250,.5)"; for (const f of [0.35, 0.6]) { ctx.beginPath(); ctx.ellipse(d.b.x, y, d.rx * f, d.ry * f, 0, 0.3, 2.2); ctx.stroke(); }
+        ctx.restore(); ctx.strokeStyle = "rgba(20,14,8,.35)"; ctx.beginPath(); ctx.ellipse(d.b.x, d.b.y, d.rx * 0.8, d.ry * 0.8, 0, 0, Math.PI * 2); ctx.stroke();
+
+        ctx.strokeStyle = "rgba(50,44,36,.35)"; const mid = (d.a.y + d.b.y) / 2; ctx.beginPath(); ctx.ellipse(d.a.x, mid, d.rx, d.ry, 0, 0, Math.PI); ctx.stroke();
+        for (let i = 1; i < 12; i++) { const a = i / 12 * Math.PI, X = d.a.x + Math.cos(a) * d.rx, Y = Math.sin(a) * d.ry; ctx.beginPath(); ctx.moveTo(X, Y + (i % 2 ? d.b.y : mid)); ctx.lineTo(X, Y + (i % 2 ? mid : d.a.y)); ctx.stroke(); }
+      };
       switch (pc.kind) {
         case "tower": {
           let th = 0;
@@ -961,36 +1163,85 @@
           return;
         }
         case "stump": {
-          const d = drum(cx, cy, 0.3, base, base + 1.2, "#6e4b2c", "#b8925f");
-          ctx.strokeStyle = "rgba(90,60,30,.6)"; ctx.beginPath(); ctx.ellipse(d.b.x, d.b.y, d.rx * 0.55, d.ry * 0.55, 0, 0, Math.PI * 2); ctx.stroke();
+
+          groundShadow(cx + 0.03, cy + 0.03, base, 0.4);
+          for (let k = 0; k < 5; k++) { const a = (k + hash(seed, k) * 0.6) / 5 * Math.PI * 2; tube([cx + Math.cos(a) * 0.2, cy + Math.sin(a) * 0.2, base + 0.5], [cx + Math.cos(a) * 0.42, cy + Math.sin(a) * 0.42, base + 0.1], 0.08, 0.035, "#6e4b2c"); }
+          const d = drum(cx, cy, 0.27, base, base + 1.7, "#7a5636", "#cfa56d");
+          ctx.strokeStyle = "rgba(35,18,8,.45)"; for (let k = 1; k < 9; k++) { const a = (k + hash(k, seed) * 0.5) / 9 * Math.PI, X = d.a.x + Math.cos(a) * d.rx, Y = Math.sin(a) * d.ry; ctx.beginPath(); ctx.moveTo(X, d.b.y + Y); ctx.lineTo(X, d.b.y + Y + (d.a.y - d.b.y) * (0.5 + 0.5 * hash(seed, k, 2))); ctx.stroke(); }
+          ctx.strokeStyle = "rgba(110,70,34,.65)"; for (const f of [0.8, 0.55, 0.28]) { ctx.beginPath(); ctx.ellipse(d.b.x + d.rx * 0.04, d.b.y, d.rx * f, d.ry * f, 0, 0, Math.PI * 2); ctx.stroke(); }
           return;
         }
         case "barrel": {
-          const d = drum(cx, cy, 0.3, base, base + 3, "#7d5330", "#9b7048");
-          ctx.strokeStyle = "#3c3d40"; ctx.lineWidth = Math.max(1, s * 0.04);
-          for (const f of [0.22, 0.78]) { const y = d.a.y + (d.b.y - d.a.y) * f; ctx.beginPath(); ctx.ellipse(d.a.x, y, d.rx, d.ry, 0, 0, Math.PI); ctx.stroke(); }
+          const H = 3.2, r = 0.25, a = P3(cx, cy, base), b = P3(cx, cy, base + H), rx = r * s * Math.SQRT2, bulge = rx * 1.24, my = (a.y + b.y) / 2, wood = tone("#93643a");
+          groundShadow(cx, cy, base, 0.32);
+          ctx.setTransform(D);
+          const gr = ctx.createLinearGradient(a.x - bulge, 0, a.x + bulge, 0); gr.addColorStop(0, shade(wood, 1.12)); gr.addColorStop(0.4, wood); gr.addColorStop(1, shade(wood, 0.55));
+          ctx.beginPath(); ctx.moveTo(b.x - rx, b.y); ctx.quadraticCurveTo(a.x - bulge * 1.06, my, a.x - rx, a.y); ctx.ellipse(a.x, a.y, rx, rx / 2, 0, Math.PI, 0, true); ctx.quadraticCurveTo(a.x + bulge * 1.06, my, b.x + rx, b.y); ctx.closePath();
+          ctx.fillStyle = gr; ctx.fill(); ctx.strokeStyle = "rgba(20,14,8,.5)"; ctx.lineWidth = Math.max(0.5, s / 60); ctx.stroke();
+          ctx.strokeStyle = "rgba(40,20,8,.35)";
+          for (const k of [-0.62, -0.25, 0.12, 0.48, 0.78]) { const e = Math.sqrt(1 - k * k) / 2; ctx.beginPath(); ctx.moveTo(b.x + rx * k, b.y + rx * e); ctx.quadraticCurveTo(a.x + bulge * 1.06 * k, my + rx * e, a.x + rx * k, a.y + rx * e); ctx.stroke(); }
+          ctx.strokeStyle = "#474c53"; ctx.lineWidth = Math.max(1, s * 0.045);
+          for (const [k, w] of [[0.16, 1.1], [0.84, 1.1], [0.38, 1.2], [0.62, 1.2]]) { ctx.beginPath(); ctx.ellipse(a.x, a.y + (b.y - a.y) * k, rx * w * 0.985, rx * w / 2, 0, 0.02, Math.PI - 0.02); ctx.stroke(); }
+          ctx.lineWidth = Math.max(0.5, s / 60); ctx.strokeStyle = "rgba(20,14,8,.5)"; ctx.fillStyle = shade(wood, 0.72); ctx.beginPath(); ctx.ellipse(b.x, b.y, rx, rx / 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = "#b98a58"; ctx.beginPath(); ctx.ellipse(b.x, b.y + rx * 0.05, rx * 0.84, rx * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = "rgba(40,20,8,.4)"; for (const k of [-0.4, 0, 0.4]) { const e = Math.sqrt(1 - k * k) * rx * 0.38; ctx.beginPath(); ctx.moveTo(b.x - e * 1.5, b.y + k * rx * 0.4 - 0); ctx.lineTo(b.x + e * 1.5, b.y + k * rx * 0.4); ctx.stroke(); }
           return;
         }
         case "crate":
-          return box(pc.x + 0.14, pc.y + 0.14, pc.x + 0.86, pc.y + 0.86, base, base + 2.6, "#a87b46");
+          {
+            const wood = tone("#b98a54"), q = 0.15 + hash(seed) * 0.05, pts = [[pc.x + q, pc.y + q], [pc.x + 1 - q, pc.y + q], [pc.x + 1 - q, pc.y + 1 - q], [pc.x + q, pc.y + 1 - q]];
+            prism(pts, base, base + 2.8, wood, { side: len => {
+              bar(0, 0, len, 2.8, wood);
+              for (const z of [0.95, 1.85]) bar(0, z, len, hairZ, "rgba(40,20,8,.5)");
+              ctx.strokeStyle = shade(wood, 1.12); ctx.fillStyle = shade(wood, 1.12); ctx.beginPath(); ctx.moveTo(0.05, 0.3); ctx.lineTo(0.15, 0.3); ctx.lineTo(len - 0.05, 2.5); ctx.lineTo(len - 0.15, 2.5); ctx.fill();
+              for (const r of [[0, 0, len, 0.4], [0, 2.4, len, 0.4], [0, 0, 0.09, 2.8], [len - 0.09, 0, 0.09, 2.8]]) bar(...r, shade(wood, 1.18));
+            } });
+            for (const f of [0.33, 0.66]) line3([pc.x + q, pc.y + q + (1 - 2 * q) * f, base + 2.8], [pc.x + 1 - q, pc.y + q + (1 - 2 * q) * f, base + 2.8], 0.012, "rgba(40,20,8,.5)");
+            return;
+          }
         case "well": {
-          drum(cx, cy, 0.42, base, base + 2.6, "#8c877e", "#2d3a44");
-          const L = (dx, dy) => [pc.x + 0.5 + dx, pc.y + 0.5 + dy];
-          boxes([[...L(-0.42, -0.05), ...L(-0.34, 0.05), base + 2.6, base + 6, "#6b4a2c"], [...L(0.34, -0.05), ...L(0.42, 0.05), base + 2.6, base + 6, "#6b4a2c"],
-            [...L(-0.42, -0.04), ...L(0.42, 0.04), base + 6, base + 6.4, "#5a3d24"]]);
+          basin(0.42, 2.6, "#2b4552", 1.6);
+          const post = k => boxes([[cx + k * 0.38 - 0.04, cy - 0.05, cx + k * 0.38 + 0.04, cy + 0.05, base + 2.6, base + 7, "#6b4a2c"]]), far = facesUs(1, 0) ? -1 : 1;
+          post(far);
+          tube([cx - 0.38, cy, base + 5.6], [cx + 0.38, cy, base + 5.6], 0.05, 0.05, "#8a5f38");
+          line3([cx, cy, base + 5.6], [cx, cy, base + 3.6], 0.025, "#cdb98c"); drum(cx, cy, 0.09, base + 2.8, base + 3.7, "#7d5330", "#4a6a78");
+          post(-far);
+          const roof = Arena.TileArt.roofPaint("shingle").base.replace(/\s/g, "");
+          const e = facesUs(1, 0) ? 0.5 : -0.5; face([[cx + e, cy - 0.42, base + 6.6], [cx + e, cy, base + 8.8], [cx + e, cy + 0.42, base + 6.6]], "#6b4a2c");
+          for (const k of [facesUs(0, 1) ? 1 : -1]) for (let i = 0; i < 3; i++) {
+            const lo = i / 3, hi = (i + 1) / 3, at = t => [cy + k * 0.42 * (1 - t), base + 6.6 + 2.2 * t];
+            const [y0, z0] = at(lo), [y1, z1] = at(hi); face([[cx - 0.55, y0, z0], [cx + 0.55, y0, z0], [cx + 0.55, y1, z1], [cx - 0.55, y1, z1]], shade(roof, (sun(0, k) + 0.1) * (1 + i * 0.05)));
+          }
           return;
         }
         case "fountain": {
-          const r = big ? 0.92 : 0.46;
-          drum(cx, cy, r, base, base + 1.8, "#9c978d", "#6fa9c9");
-          drum(cx, cy, r * 0.25, base + 1.8, base + (big ? 4.5 : 3), "#a29d93", "#8cc0dc");
+          const r = big ? 0.92 : 0.46, tall = big ? 5.2 : 3.4;
+          const water = "#6fa9c9"; basin(r, 1.9, water, 0.5);
+          drum(cx, cy, r * 0.16, base + 1.4, base + tall, STONE);
+
+          const p = P3(cx, cy, base + tall), q = P3(cx, cy, base + tall - 1.1), w = r * 0.42 * s * Math.SQRT2; ctx.setTransform(D);
+          ctx.beginPath(); ctx.moveTo(p.x - w, p.y); ctx.quadraticCurveTo(p.x - w * 0.8, q.y + w * 0.35, q.x, q.y + w * 0.42); ctx.quadraticCurveTo(p.x + w * 0.8, q.y + w * 0.35, p.x + w, p.y); ctx.closePath();
+          const gr = ctx.createLinearGradient(p.x - w, 0, p.x + w, 0); gr.addColorStop(0, shade(STONE, 1.1)); gr.addColorStop(1, shade(STONE, 0.6)); ctx.fillStyle = gr; ctx.fill(); ctx.strokeStyle = "rgba(20,14,8,.35)"; ctx.lineWidth = Math.max(0.5, s / 60); ctx.stroke();
+          ctx.fillStyle = shade(STONE, 1.18); ctx.beginPath(); ctx.ellipse(p.x, p.y, w, w / 2, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+          ctx.fillStyle = water; ctx.beginPath(); ctx.ellipse(p.x, p.y, w * 0.82, w * 0.4, 0, 0, Math.PI * 2); ctx.fill();
+          ctx.strokeStyle = "rgba(225,242,250,.75)"; ctx.lineCap = "round"; const f = P3(cx, cy, base + 1.4), jet = tall * 0.34 * ISO_FT * s;
+          for (const [k, e] of [[-0.95, 0.1], [-0.55, 0.45], [0, 0.55], [0.55, 0.45], [0.95, 0.1]]) { ctx.lineWidth = Math.max(0.8, s * 0.035); ctx.beginPath(); ctx.moveTo(p.x + k * w * 0.95, p.y + e * w * 0.9); ctx.quadraticCurveTo(p.x + k * w * 1.4, p.y + e * w * 0.9, f.x + k * w * 1.5, f.y + e * w * 1.1); ctx.stroke(); }
+          ctx.lineWidth = Math.max(1, s * 0.05); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x, p.y - jet); ctx.stroke();
+          for (const k of [-1, 1]) { ctx.beginPath(); ctx.moveTo(p.x, p.y - jet); ctx.quadraticCurveTo(p.x + k * w * 0.4, p.y - jet, p.x + k * w * 0.5, p.y); ctx.lineWidth = Math.max(0.7, s * 0.03); ctx.stroke(); }
           return;
         }
         case "table": {
           const x0 = pc.x + 0.1, y0 = pc.y + 0.1, x1 = pc.x + pc.w - 0.1, y1 = pc.y + pc.h - 0.1, wood = "#9b6a3a";
           const leg = (x, y) => [x, y, x + 0.09, y + 0.09, base, base + 2.4, "#5c3c20"];
           boxes([leg(x0 + 0.04, y0 + 0.04), leg(x1 - 0.13, y0 + 0.04), leg(x0 + 0.04, y1 - 0.13), leg(x1 - 0.13, y1 - 0.13)]);
-          return box(x0, y0, x1, y1, base + 2.4, base + 2.75, wood);
+          box(x0, y0, x1, y1, base + 2.4, base + 2.75, wood);
+          const z = base + 2.75, wide = pc.w >= pc.h;
+          for (const f of [0.25, 0.5, 0.75]) wide ? line3([x0, y0 + (y1 - y0) * f, z], [x1, y0 + (y1 - y0) * f, z], 0.012, "rgba(50,26,10,.4)") : line3([x0 + (x1 - x0) * f, y0, z], [x0 + (x1 - x0) * f, y1, z], 0.012, "rgba(50,26,10,.4)");
+
+          const spot = k => [x0 + (x1 - x0) * (0.2 + 0.6 * hash(seed, k)), y0 + (y1 - y0) * (0.25 + 0.5 * hash(k, seed))];
+          const put = [p => drum(...p, 0.1, z, z + 0.1, "#d8d2c4", "#eee9dc"), p => drum(...p, 0.055, z, z + 0.65, "#a9793f", "#f3ead0"), p => { drum(...p, 0.03, z, z + 0.7, "#efe6cf", "#fff7e0"); flame3([...p, z + 0.7], 0.7); }];
+          [1, 2, 3].slice(0, pc.w * pc.h > 1 ? 3 : 2).map(k => [spot(k), put[(k + seed) % 3]]).sort((p, q) => depthOf(...p[0]) - depthOf(...q[0])).forEach(([p, f]) => f(p));
+          return;
         }
         case "chair": {
           const wood = "#8a5c32", x0 = pc.x + 0.28, y0 = pc.y + 0.28, x1 = pc.x + 0.72, y1 = pc.y + 0.72;
@@ -1014,14 +1265,36 @@
           return;
         }
         case "log": {
-          const along = pc.dir === "v" ? [pc.x + 0.25, pc.y + 0.05, pc.x + 0.75, pc.y + pc.h - 0.05] : [pc.x + 0.05, pc.y + 0.25, pc.x + pc.w - 0.05, pc.y + 0.75];
-          return box(...along, base, base + 1.6, "#6e4a2a", "#8a6640");
+
+          const v = pc.dir === "v", bark = "#7a5636", r0 = 0.27, r1 = 0.21, z = base + r0 * 5 * 0.92, P = (t, a = 0, h = 0) => v ? [cx + a, pc.y + 0.08 + t * (pc.h - 0.16), z + h] : [pc.x + 0.08 + t * (pc.w - 0.16), cy + a, z + h];
+          ctx.setTransform(D); ctx.strokeStyle = "transparent"; poly([P(0, -0.3), P(1, -0.3), P(1, 0.36), P(0, 0.36)].map(p => P3(p[0], p[1], base)), "rgba(0,0,0,.2)");
+          const nearA = facesUs(v ? 1 : 0, v ? 0 : 1) ? 1 : -1;
+          tube(P(0.62, -nearA * 0.1, 0.6), P(0.72, -nearA * 0.42, 2.6), 0.07, 0.045, bark, "#c9a26b");
+          const T = tube(P(0), P(1), r0, r1, bark, "#d0a870"), endT = facesUs(v ? 0 : 1, v ? 1 : 0) ? 1 : 0, len = v ? pc.h : pc.w;
+
+          const on = (t, a) => { const q = r0 + (r1 - r0) * t; return P(t, nearA * Math.cos(a) * q, Math.sin(a) * q * 5); };
+          for (let i = 0; i < 8; i++) { const a = -0.5 + i * 0.36; for (let k = 0; k < len * 2; k++) { const t0 = (k + hash(seed, i, k) * 0.6) / (len * 2), t1 = Math.min(0.985, t0 + (0.25 + 0.3 * hash(k, i, seed)) / (len * 2) * 1.6); if (t0 < 0.97) line3(on(t0, a), on(t1, a), 0.022, i > 4 ? "rgba(255,220,170,.22)" : "rgba(35,18,8,.42)"); } }
+          for (let i = 0; i < 3 * len; i++) {
+            const t = 0.08 + 0.84 * hash(seed, i, 1), a = 0.9 + 1.1 * hash(seed, i, 2), p = P3(...on(t, a)), q = s * (0.07 + 0.09 * hash(seed, i, 3));
+            ctx.setTransform(D); ctx.fillStyle = ["#6f8c3f", "#86a34e", "#5d7836"][i % 3]; ctx.beginPath();
+            for (let k = 0; k < 4; k++) { const dx = (k - 1.5) * q * 0.7, dy = dx * (v ? -0.5 : 0.5); ctx.moveTo(p.x + dx + q * 0.6, p.y + dy); ctx.ellipse(p.x + dx, p.y + dy, q * 0.6, q * 0.36, 0, 0, Math.PI * 2); } ctx.fill();
+          }
+          tube(P(0.34, nearA * 0.12, 0.7), P(0.27, nearA * 0.46, 2.3), 0.075, 0.05, bark, "#d0a870");
+          tube(P(0.8, 0, 0.9), P(0.86, 0, 3), 0.05, 0.035, bark, "#c9a26b");
+
+          ctx.setTransform(D); ctx.strokeStyle = "rgba(110,70,34,.7)"; ctx.lineWidth = Math.max(0.6, s * 0.018);
+          for (const f of [0.78, 0.54, 0.3]) { const R = ring(P(endT), T.dx, T.dy, T.rb * f); ctx.beginPath(); R.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath(); ctx.stroke(); }
+          return;
         }
       }
     }
 
     function thinWall(x, y) {
       const look = themed ? Arena.TileArt.lookAt(g, x, y) : null, base = g.floorFt?.(x, y) || 0, low = view3.walls === "low";
+      if (look === "merlons" && base > 0) {
+        const nb = Arena.TileArt.joins(g, x, y, look);
+        if (!nb.n || !nb.e || !nb.s || !nb.w) return masonry(x, y, base);
+      }
       if (base > 0) {
 
         const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [x + dx, y + dy]).find(([nx, ny]) => g.inBounds(nx, ny) && g.get(nx, ny) === "floor" && (g.floorFt(nx, ny) || 0) >= base);
@@ -1045,7 +1318,7 @@
         list.push([cx - post / 2, cy - post / 2, cx + post / 2, cy + post / 2, base, base + H * 1.12, shade(wood, 0.92)]);
         for (const a of arms) for (const f of [0.38, 0.78]) arm(a, 0.06, base + H * f, base + H * f + 0.35 * H / 3, wood);
       } else if (look === "merlons") {
-        const stone = "#9a958c";
+        const stone = STONE;
         list.push([cx - 0.25, cy - 0.25, cx + 0.25, cy + 0.25, base, base + 2.2, stone]);
         for (const a of arms) arm(a, 0.5, base, base + 2.2, stone);
 
@@ -1058,6 +1331,560 @@
         for (const a of arms) arm(a, 0.42, base, top - (look === "crumbled" ? rnd * 0.6 : 0), stone);
       }
       boxes(list);
+    }
+
+    const hash = (...v) => { let h = 2166136261; for (const n of v) h = Math.imul(h ^ (Math.round(n * 16) + 7919), 16777619); h ^= h >>> 13; h = Math.imul(h, 1274126177); return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+    const DIRS = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+
+    const turned = (dx, dy) => { const [a, b] = rotFwd(dx, dy), [c, d] = rotFwd(0, 0); return [a - c, b - d]; };
+    const facesUs = (nx, ny) => { const [u, v] = turned(nx, ny); return u + v > 0.001; };
+
+    const sun = (nx, ny) => { const [u, v] = turned(nx, ny), l = Math.hypot(u, v) || 1; return 0.84 - 0.22 * u / l + 0.05 * v / l; };
+    const hairX = 0.9 / s, hairZ = 0.9 / (ISO_FT * s);
+
+    function facet(a, b, zb) {
+      let p = P3(a[0], a[1], zb), q = P3(b[0], b[1], zb);
+      if (p.x > q.x) [p, q] = [q, p];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      ctx.setTransform(D.multiply(new DOMMatrix([(q.x - p.x) / len, (q.y - p.y) / len, 0, -ISO_FT * s, p.x, p.y])));
+      return len;
+    }
+    const bar = (x, z, w, h, fill) => { ctx.fillStyle = fill; ctx.fillRect(x, z, w, h); };
+
+    const shadeOver = (nx, ny) => `rgba(16,12,30,${Math.max(0, 0.98 - sun(nx, ny)).toFixed(3)})`;
+
+    function courses(len, z0, z1, stone, salt = 0, row = 1.667) {
+      bar(-0.012, 0, len + 0.024, z1 - z0, stone);
+      if (S < 14) return;
+      const first = Math.floor(z0 / row), last = Math.ceil(z1 / row), step = 0.5;
+      for (let r = first; r < last; r++) {
+        const lo = Math.max(z0, r * row) - z0, hi = Math.min(z1, (r + 1) * row) - z0;
+        if (hi - lo < 0.05) continue;
+        for (let k = -1; k * step < len; k++) {
+          const xa = Math.max(0, k * step + (r % 2 ? step / 2 : 0)), xb = Math.min(len, (k + 1) * step + (r % 2 ? step / 2 : 0));
+          if (xb <= xa) continue;
+          const t = hash(r, k, salt);
+          if (t > 0.72) bar(xa, lo, xb - xa, hi - lo, "rgba(255,250,235,.13)"); else if (t < 0.22) bar(xa, lo, xb - xa, hi - lo, "rgba(40,34,28,.11)");
+          if (xa > 0.001) bar(xa, lo, hairX, hi - lo, "rgba(50,44,36,.3)");
+        }
+        if (lo > 0) bar(0, lo, len, hairZ, "rgba(50,44,36,.34)");
+      }
+    }
+
+    function prism(pts, zb, zt, colour, { top = null, side = null, open = null, line = true } = {}) {
+      const n = pts.length;
+      let area = 0;
+      for (let i = 0; i < n; i++) { const p = pts[i], q = pts[(i + 1) % n]; area += p[0] * q[1] - q[0] * p[1]; }
+      const w = area > 0 ? 1 : -1;
+      for (let i = 0; i < n; i++) {
+        const p = pts[i], q = pts[(i + 1) % n], nx = (q[1] - p[1]) * w, ny = (p[0] - q[0]) * w;
+        if (!facesUs(nx, ny) || (open && !open(i))) continue;
+        if (side) { const len = facet(p, q, zb); side(len, i); bar(-0.012, 0, len + 0.024, zt - zb, shadeOver(nx, ny)); }
+        else { const c = shade(colour, sun(nx, ny)); ctx.setTransform(D); ctx.strokeStyle = line ? "rgba(20,14,8,.4)" : c; ctx.lineWidth = Math.max(0.5, s / 60); ctx.lineJoin = "round"; poly([P3(...p, zb), P3(...q, zb), P3(...q, zt), P3(...p, zt)], c); }
+      }
+      const c = top || shade(colour, 1.1);
+      ctx.setTransform(D); ctx.strokeStyle = line ? "rgba(20,14,8,.4)" : c; ctx.lineWidth = Math.max(0.5, s / 60);
+      poly(pts.map(p => P3(...p, zt)), c);
+    }
+
+    function rim(x, y, h, colour = "rgba(30,24,18,.45)") {
+      for (const [dx, dy] of DIRS) {
+        const lower = !g.inBounds(x + dx, y + dy) || (standFt(g, x + dx, y + dy) < h - 0.01 && !g.doorAt?.(x + dx, y + dy));
+        if (!lower) continue;
+        const a = [x + (dx > 0 ? 1 : 0), y + (dy > 0 ? 1 : 0)], b = dx ? [a[0], a[1] + 1] : [a[0] + 1, a[1]];
+        line3([...a, h], [...b, h], 0.02, colour);
+      }
+    }
+    const lowerAt = (x, y, h) => !g.inBounds(x, y) || standFt(g, x, y) < h - 0.01;
+
+    const sideOf = (x, y, dx, dy) => dx ? [[x + (dx > 0), y], [x + (dx > 0), y + 1]] : [[x, y + (dy > 0)], [x + 1, y + (dy > 0)]];
+
+    const night = themed && Arena.TileArt.isDark(), tone = c => night ? shade(c, 0.7) : c;
+    const STONE = tone("#aaa498");
+    const CORNERS = [[1, 1, 1, Math.PI, 1.5 * Math.PI], [2, 0, 1, 1.5 * Math.PI, 2 * Math.PI], [4, 0, 0, 0, Math.PI / 2], [8, 1, 0, Math.PI / 2, Math.PI]];
+    const ARC = 8;
+
+    function roundOf(x, y) {
+      if (!g.roundCorners || !Arena.TileArt.isRoundable(g, x, y)) return null;
+      const mask = Arena.TileArt.roundedCorners(g, x, y), c = CORNERS.find(k => k[0] === mask);
+      return c ? { cx: x + c[1], cy: y + c[2], a0: c[3] } : null;
+    }
+    const arcAt = (r, f, rad) => { const a = r.a0 + f * Math.PI / 2; return [r.cx + Math.cos(a) * rad, r.cy + Math.sin(a) * rad]; };
+
+    function masonry(x, y, h) {
+      const look = Arena.TileArt.lookAt(g, x, y), round = roundOf(x, y), side = (len, z0 = 0) => courses(len, z0, h, STONE, x * 3 + y * 7);
+      if (round) {
+        for (let i = 0; i < ARC; i++) {
+          const a = arcAt(round, i / ARC, 1), b = arcAt(round, (i + 1) / ARC, 1), m = arcAt(round, (i + 0.5) / ARC, 1), n = [m[0] - round.cx, m[1] - round.cy];
+          if (!facesUs(...n)) continue;
+          const len = facet(a, b, 0); courses(len, 0, h, STONE, i); bar(-0.012, 0, len + 0.024, h, shadeOver(...n));
+        }
+      } else for (const [dx, dy] of DIRS) if (facesUs(dx, dy) && lowerAt(x + dx, y + dy, h)) { const len = facet(...sideOf(x, y, dx, dy), 0); side(len); bar(-0.012, 0, len + 0.024, h, shadeOver(dx, dy)); }
+
+      let from = [x, y];
+      if (look === "merlons") {
+        from = null;
+        for (const [dx, dy] of [...DIRS, [1, 1], [-1, 1], [1, -1], [-1, -1]]) if (!from && g.inBounds(x + dx, y + dy) && g.get(x + dx, y + dy) === "floor" && (g.floorFt(x + dx, y + dy) || 0) >= h - 0.01) from = [x + dx, y + dy];
+      } else if (look === "battlement") from = null;
+      ctx.setTransform(lift(h)); ctx.save(); ctx.translate(x * S, y * S);
+      if (round) { ctx.beginPath(); ctx.moveTo((round.cx - x) * S, (round.cy - y) * S); ctx.arc((round.cx - x) * S, (round.cy - y) * S, S, round.a0, round.a0 + Math.PI / 2); ctx.closePath(); ctx.clip(); }
+      ctx.fillStyle = Arena.TileArt.flat(from ? Arena.TileArt.lookAt(g, ...from) : "wall-walk") || STONE; ctx.fillRect(-0.7, -0.7, S + 1.4, S + 1.4);
+      if (from) art(...from);
+      else { ctx.fillStyle = "rgba(60,50,40,.3)"; for (const f of [0, 0.5]) { ctx.fillRect(0, f * S, S, 1); ctx.fillRect((f + 0.25) * S, f * S, 1, S / 2); } }
+      ctx.restore();
+      if (look === "merlons" || look === "battlement") parapet(x, y, h, round);
+      else rim(x, y, h);
+    }
+
+    function parapet(x, y, z, round) {
+      const low = view3.walls === "low", T = 0.26, sill = z + (low ? 1.2 : 2), top = z + (low ? 2 : 4.2), list = [];
+      const add = (pts, tooth) => {
+        const d = depthOf(pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length);
+        list.push({ d, z: tooth ? 1 : 0, pts, tooth });
+      };
+      if (round) {
+        const quad = (f0, f1) => [arcAt(round, f0, 1), arcAt(round, f1, 1), arcAt(round, f1, 1 - T), arcAt(round, f0, 1 - T)];
+        for (let i = 0; i < 9; i++) add(quad(i / 9, (i + 1) / 9), false);
+        for (let i = 0; i < 3; i++) add([arcAt(round, (i + 0.16) / 3, 1), arcAt(round, (i + 0.5) / 3, 1), arcAt(round, (i + 0.84) / 3, 1), arcAt(round, (i + 0.84) / 3, 1 - T), arcAt(round, (i + 0.5) / 3, 1 - T), arcAt(round, (i + 0.16) / 3, 1 - T)], true);
+      } else {
+        const nb = Arena.TileArt.joins(g, x, y, Arena.TileArt.lookAt(g, x, y)), open = { "0,-1": !nb.n, "1,0": !nb.e, "0,1": !nb.s, "-1,0": !nb.w };
+        for (const [dx, dy] of DIRS) {
+          if (!open[`${dx},${dy}`]) continue;
+
+          const before = open[dx ? "0,-1" : "-1,0"], after = open[dx ? "0,1" : "1,0"];
+          const quad = (a, b) => { const lo = dx > 0 || dy > 0 ? 1 - T : 0, hi = lo + T; return dx ? [[x + lo, y + a], [x + hi, y + a], [x + hi, y + b], [x + lo, y + b]] : [[x + a, y + lo], [x + b, y + lo], [x + b, y + hi], [x + a, y + hi]]; };
+          for (const k of [0, 1]) {
+
+            const a = k * 0.5 + (dx && !k && before ? T : 0), b = (k + 1) * 0.5 - (dx && k && after ? T : 0);
+            add(quad(a, b), false);
+            const ta = !k && before ? a : k * 0.5 + 0.075, tb = k && after ? b : k * 0.5 + 0.425;
+            if (tb > ta) add(quad(ta, tb), true);
+          }
+        }
+      }
+      list.sort((p, q) => p.d - q.d || p.z - q.z);
+      for (const it of list) {
+        if (!it.tooth) { prism(it.pts, z, sill, STONE, { line: false, top: shade(STONE, 0.97) }); continue; }
+        prism(it.pts, sill, top - 0.3, STONE);
+        const mx = it.pts.reduce((a, p) => a + p[0], 0) / it.pts.length, my = it.pts.reduce((a, p) => a + p[1], 0) / it.pts.length;
+        prism(it.pts.map(p => [mx + (p[0] - mx) * 1.08, my + (p[1] - my) * 1.08]), top - 0.3, top, shade(STONE, 1.08), { top: shade(STONE, 1.2) });
+      }
+    }
+
+    function stairs(x, y, h) {
+      const down = Arena.TileArt.joins(g, x, y, "stairs").down || "s", dir = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[down], list = [];
+      for (let i = 0; i < 4; i++) {
+        const a = i / 4, b = (i + 1) / 4, z = h - i * 1.25;
+        const q = dir[0] ? [dir[0] > 0 ? x + a : x + 1 - b, y, dir[0] > 0 ? x + b : x + 1 - a, y + 1] : [x, dir[1] > 0 ? y + a : y + 1 - b, x + 1, dir[1] > 0 ? y + b : y + 1 - a];
+        list.push({ d: depthOf((q[0] + q[2]) / 2, (q[1] + q[3]) / 2), q, z });
+      }
+      list.sort((p, q) => p.d - q.d);
+      for (const { q, z } of list) prism([[q[0], q[1]], [q[2], q[1]], [q[2], q[3]], [q[0], q[3]]], 0, z, STONE, { side: len => courses(len, 0, z, STONE, x + y), top: shade(STONE, 1.16) });
+    }
+
+    function rock(x, y, h) {
+      const same = (nx, ny) => g.inBounds(nx, ny) && g.get(nx, ny) === "wall" && standFt(g, nx, ny) >= h - 0.01;
+      const base = Arena.TileArt.flat("cave") || STONE, rings = [[], [], []], sides = [];
+
+      const C = [[0, 0], [1, 0], [1, 1], [0, 1]], N = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+      for (let i = 0; i < 4; i++) {
+        const [ax, ay] = C[i], [bx, by] = C[(i + 1) % 4], [nx, ny] = N[i], ex = bx - ax, ey = by - ay;
+        if (!g.inBounds(x + nx, y + ny) || same(x + nx, y + ny)) { for (const r of rings) r.push([x + ax, y + ay]); sides.push(g.inBounds(x + nx, y + ny) ? null : [nx, ny]); continue; }
+        const prevOpen = !same(x - ex, y - ey) && g.inBounds(x - ex, y - ey), nextOpen = !same(x + ex, y + ey) && g.inBounds(x + ex, y + ey);
+        const inset = (px, py, lvl) => (0.02 + 0.13 * hash(px, py, lvl)) + lvl * 0.035;
+        const steps = [prevOpen ? 0.2 : 0, 0.36, 0.68, nextOpen ? 0.8 : null].filter(t => t != null);
+        for (const t of steps) {
+          const px = x + ax + ex * t, py = y + ay + ey * t;
+
+          const inside = t === 0 && same(x - ex + nx, y - ey + ny);
+          rings.forEach((r, lvl) => { const d = inside ? 0 : inset(px, py, lvl); r.push([px - nx * d, py - ny * d]); });
+          sides.push([nx, ny]);
+        }
+
+        if (!nextOpen) {
+          const px = x + bx, py = y + by, inside = same(x + ex + nx, y + ey + ny);
+          rings.forEach((r, lvl) => { const d = inside || !g.inBounds(x + ex, y + ey) ? 0 : inset(px, py, lvl); r.push([px - nx * d, py - ny * d]); });
+          sides.push(null);
+        }
+      }
+      const n = rings[0].length, Z = [0, h * (0.42 + 0.2 * hash(x, y, 9)), h];
+      ctx.lineJoin = "round";
+      for (let lvl = 0; lvl < 2; lvl++) for (let i = 0; i < n; i++) {
+        if (!sides[i]) continue;
+        const j = (i + 1) % n, a = rings[lvl][i], b = rings[lvl][j], c = rings[lvl + 1][j], d = rings[lvl + 1][i], nx = b[1] - a[1], ny = a[0] - b[0];
+        if (Math.hypot(nx, ny) < 0.001 || !facesUs(...sides[i]) && !facesUs(nx, ny)) continue;
+        const col2 = shade(base, sun(nx, ny) * (g.inBounds(x + sides[i][0], y + sides[i][1]) ? (0.86 + 0.2 * hash(a[0], a[1], lvl)) * (lvl ? 1.04 : 0.88) : 0.9 + 0.05 * hash(x, y, lvl) - (lvl ? 0 : 0.07)));
+        ctx.setTransform(D); ctx.strokeStyle = shade(base, sun(nx, ny) * 0.72); ctx.lineWidth = Math.max(0.5, s / 70);
+        poly([P3(...a, Z[lvl]), P3(...b, Z[lvl]), P3(...c, Z[lvl + 1]), P3(...d, Z[lvl + 1])], col2);
+      }
+      ctx.save(); ctx.setTransform(lift(h));
+      ctx.beginPath(); rings[2].forEach(([px, py], i) => i ? ctx.lineTo(px * S, py * S) : ctx.moveTo(px * S, py * S)); ctx.closePath();
+      ctx.fillStyle = base; ctx.fill(); ctx.strokeStyle = base; ctx.lineWidth = 1.2; ctx.stroke(); ctx.clip();
+      ctx.translate(x * S, y * S); Arena.TileArt.rockTop(ctx, x, y, S, dpr);
+      ctx.restore();
+      for (let i = 0; i < n; i++) if (sides[i]) line3([...rings[2][i], h], [...rings[2][(i + 1) % n], h], 0.02, shade(base, 1.22));
+    }
+
+    function woodWall(x, y, h, zb = 0) {
+      const wood = tone("#8a6644"), post = tone("#543a26");
+      const isWall = (nx, ny) => g.inBounds(nx, ny) && (g.get(nx, ny) === "wall" || g.doorAt?.(nx, ny));
+      for (const [dx, dy] of DIRS) {
+        if (!facesUs(dx, dy) || !lowerAt(x + dx, y + dy, h)) continue;
+        const ends = sideOf(x, y, dx, dy); facet(...ends, zb);
+        bar(-0.012, 0, 1.024, h - zb, wood);
+        for (let r = 0; r * 1.6 < h - zb; r++) {
+          const lo = r * 1.6, hi = Math.min(h - zb, lo + 1.6), t = hash(r, dx ? y >> 1 : x >> 1, dx * 3 + dy);
+          bar(-0.012, lo, 1.024, hi - lo, t > 0.5 ? `rgba(255,225,180,${(t - 0.5) * 0.22})` : `rgba(30,14,4,${(0.5 - t) * 0.3})`);
+          bar(0, lo, 1, hairZ, "rgba(30,16,6,.45)");
+          if (hash(r, x, y) > 0.72) bar(0.2 + hash(r, y, x) * 0.6, lo, hairX, hi - lo, "rgba(30,16,6,.45)");
+        }
+
+        const [a, b] = ends, flip = P3(...a, 0).x > P3(...b, 0).x, along = dx ? [0, 1] : [1, 0];
+        const endA = !isWall(x - along[0], y - along[1]), endB = !isWall(x + along[0], y + along[1]), beat = ((dx ? y : x) % 3) === 0;
+        if (flip ? endB : endA) bar(-0.01, 0, 0.12, h - zb, post);
+        if (flip ? endA : endB) bar(0.89, 0, 0.12, h - zb, post);
+        if (beat && !endA && !endB) bar(0.44, 0, 0.12, h - zb, post);
+        if (!zb) { bar(-0.012, 0, 1.024, 0.55, post); bar(-0.012, 0.55, 1.024, hairZ, "rgba(255,230,190,.25)"); }
+        if (h - zb > 1) bar(-0.012, h - zb - 0.7, 1.024, 0.7, post);
+        const outer = !g.inBounds(x - dx, y - dy);
+        if (outer && !zb && h >= 10 && ((dx ? y : x) % 3) === 1 && !endA && !endB && g.inBounds(x + dx, y + dy) && S >= 14) glazing(0.27, 3.6, 0.46, 3.8, post);
+        bar(-0.012, 0, 1.024, h - zb, shadeOver(dx, dy));
+      }
+      ctx.setTransform(lift(h)); ctx.fillStyle = tone("#6b4c33"); ctx.fillRect(x * S - 0.7, y * S - 0.7, S + 1.4, S + 1.4);
+      ctx.fillStyle = "rgba(255,225,180,.09)"; const lengthways = isWall(x - 1, y) || isWall(x + 1, y);
+      for (const f of [0.2, 0.55, 0.8]) lengthways ? ctx.fillRect(x * S, (y + f) * S, S, S * 0.06) : ctx.fillRect((x + f) * S, y * S, S * 0.06, S);
+      rim(x, y, h, tone("#a98660"));
+    }
+
+    function glazing(x, z, w, h, frame) {
+      bar(x - 0.04, z - 0.35, w + 0.08, h + 0.7, frame);
+      bar(x, z, w, h, night ? "#f0c873" : "#5d7d8c");
+      ctx.fillStyle = night ? "rgba(255,245,210,.4)" : "rgba(225,240,245,.4)";
+      ctx.beginPath(); ctx.moveTo(x, z + h * 0.45); ctx.lineTo(x + w * 0.55, z + h); ctx.lineTo(x + w * 0.9, z + h); ctx.lineTo(x, z + h * 0.1); ctx.fill();
+      bar(x + w / 2 - 0.012, z, 0.024, h, frame); bar(x, z + h * 0.55, w, 0.2, frame);
+      bar(x - 0.07, z - 0.55, w + 0.14, 0.4, shade(frame, 1.5));
+    }
+
+    const tiles = new Map();
+
+    function covering(material, f) {
+      const N = Math.max(12, Math.min(128, Math.round(s * dpr * 1.3))), key = `${material}|${f.toFixed(2)}|${N}`;
+      let cv = tiles.get(key);
+      if (cv) return [cv, N];
+      const C = Arena.TileArt.roofPaint(material), c0 = shade(C.base.replace(/\s/g, ""), f * 1.12), ln = shade(C.line.replace(/\s/g, ""), f * 1.1), hi = shade(C.ridge.replace(/\s/g, ""), f * 1.05);
+      cv = document.createElement("canvas"); cv.width = cv.height = N;
+      const c = cv.getContext("2d"), rows = material === "thatch" ? 3 : 4, cols = material === "thatch" ? 0 : 4, px = Math.max(1, N / 40);
+      c.fillStyle = c0; c.fillRect(0, 0, N, N);
+      for (let r = 0; r < rows; r++) {
+        const y0 = r * N / rows, rh = N / rows;
+        if (cols) for (let k = -1; k <= cols; k++) {
+          const x0 = (k + (r % 2) * 0.5) * N / cols, t = hash(r, (k + cols) % cols, material.length);
+          c.fillStyle = t > 0.6 ? hi : ln; c.globalAlpha = t > 0.6 ? (t - 0.6) * 0.7 : t < 0.3 ? (0.3 - t) * 0.6 : 0; c.fillRect(x0, y0, N / cols, rh); c.globalAlpha = 0.75;
+          c.fillStyle = ln;
+          if (material === "terracotta") { c.beginPath(); c.arc(x0 + N / cols / 2, y0 + rh - N / cols * 0.42, N / cols / 2, 0, Math.PI); c.strokeStyle = ln; c.lineWidth = px; c.stroke(); c.fillRect(x0, y0, px * 0.8, rh * 0.6); }
+          else c.fillRect(x0, y0, px, rh);
+          c.globalAlpha = 1;
+        } else {
+          c.strokeStyle = ln; c.lineWidth = px * 0.8; c.globalAlpha = 0.5;
+          for (let k = 0; k < 16; k++) { const x0 = (k + hash(k, r) * 0.7) * N / 16, l = rh * (0.4 + 0.5 * hash(r, k, 3)); c.beginPath(); c.moveTo(x0, y0 + rh - l); c.lineTo(x0 + px, y0 + rh); c.stroke(); }
+          c.globalAlpha = 1;
+        }
+        if (material !== "terracotta") { c.fillStyle = ln; c.globalAlpha = material === "thatch" ? 0.55 : 0.9; c.fillRect(0, y0 + rh - px * 1.2, N, px * 1.2); c.globalAlpha = 1; }
+      }
+      tiles.set(key, cv);
+      return [cv, N];
+    }
+
+    function doorOf(b, sh) {
+      if (sh.doorSet) return sh.front;
+      sh.doorSet = true;
+      let best = null, score = -1;
+      for (const q of sh.front.sides) {
+        if (!g.inBounds(q.x + q.dx, q.y + q.dy) || !["floor", "difficult"].includes(g.get(q.x + q.dx, q.y + q.dy))) continue;
+        let room = 0;
+        for (let k = 1; k <= 5; k++) { const X = q.x + q.dx * k, Y = q.y + q.dy * k; if (!g.inBounds(X, Y) || g.get(X, Y) === "wall") break; room++; }
+        const sc = room * 2 + (q.edge ? 0 : 1) + (q.dy > 0 || q.dx > 0 ? 0.5 : 0) + hash(q.x, q.y, 5) * 0.4;
+        if (sc > score) { score = sc; best = q; }
+      }
+      if (best) sh.front.set(`${best.x},${best.y},${best.dx},${best.dy}`, "door");
+      return sh.front;
+    }
+
+    function house(x, y, b) {
+      const sh = roofShape(b), H = standFt(g, x, y), Z = (px, py) => H + sh.k * sh.dist(px, py), front = doorOf(b, sh);
+      const has = (nx, ny) => b.cells.has(ny * 100000 + nx), beam = tone("#5b4330"), plaster = tone("#e9dfc8"), fancy = S >= 14;
+      for (const [dx, dy] of DIRS) {
+        if (has(x + dx, y + dy) || !facesUs(dx, dy)) continue;
+        const ends = sideOf(x, y, dx, dy), mid = [(ends[0][0] + ends[1][0]) / 2, (ends[0][1] + ends[1][1]) / 2];
+        const isGable = sh.gable && (sh.gable === "x" ? dx : dy) !== 0;
+        const left = P3(...ends[0], 0).x < P3(...ends[1], 0).x ? ends : [ends[1], ends[0]];
+        facet(...ends, 0);
+        const kind = front.get(`${x},${y},${dx},${dy}`);
+        const zl = Z(...left[0]), zm = Z(...mid), zr = Z(...left[1]);
+        const outline = () => { ctx.beginPath(); ctx.moveTo(-0.01, 0); ctx.lineTo(1.01, 0); ctx.lineTo(1.01, zr); ctx.lineTo(0.5, zm); ctx.lineTo(-0.01, zl); ctx.closePath(); };
+        ctx.save();
+        if (isGable) { outline(); ctx.clip(); }
+        const full = isGable ? Math.max(zl, zm, zr) : H;
+
+        const along = [left[1][0] - left[0][0], left[1][1] - left[0][1]], cl = !has(x - along[0], y - along[1]), cr = !has(x + along[0], y + along[1]);
+        if (sh.wall === "stone") {
+          courses(1, 0, full, tone("#b7ae9d"), x * 5 + y * 3);
+          if (fancy) for (let r = 0; r < H / 1.667; r++) { const w = r % 2 ? 0.12 : 0.2; if (cl) bar(-0.01, r * 1.667, w, 1.55, shade(STONE, 1.18)); if (cr) bar(1.01 - w, r * 1.667, w, 1.55, shade(STONE, 1.18)); }
+        } else {
+          bar(-0.012, 0, 1.024, full, plaster);
+          courses(1, 0, 1.6, STONE, x + y);
+          bar(-0.012, 1.6, 1.024, 0.5, beam); bar(-0.012, H - 0.8, 1.024, 0.8, beam);
+          bar(-0.012, 1.6, cl ? 0.13 : 0.05, H - 1.6, beam); bar(cr ? 0.88 : 0.962, 1.6, cr ? 0.13 : 0.05, H - 1.6, beam);
+          const brace = (x0, z0, x1, z1, w = 0.07) => { ctx.fillStyle = beam; ctx.beginPath(); ctx.moveTo(x0, z0); ctx.lineTo(x0 + w, z0); ctx.lineTo(x1 + w, z1); ctx.lineTo(x1, z1); ctx.fill(); };
+          if (kind === "wall") { brace(0.05, 2, 0.45, H - 0.8); brace(0.88, 2, 0.48, H - 0.8); }
+          if (isGable) {
+            if (Math.abs(zl - zr) > 0.1) { const up = zr > zl; brace(up ? 0.55 : 0.4, H, up ? 0.93 : 0.02, H + 2.2, 0.06); bar(up ? 0.93 : 0, H, 0.07, 9, beam); }
+            else bar(0.465, H, 0.07, 9, beam);
+            bar(-0.012, H + 3.6, 1.024, 0.45, beam);
+          }
+        }
+        if (fancy && kind === "window") {
+          const W = 0.34, X = 0.5 - W / 2;
+          for (const sx of [X - 0.17, X + W + 0.035]) { bar(sx, 3.7, 0.135, 3.7, tone(sh.trim)); for (let q = 0; q < 5; q++) bar(sx + 0.02, 4.1 + q * 0.65, 0.095, 0.16, "rgba(0,0,0,.28)"); }
+          glazing(X, 3.8, W, 3.4, beam);
+          if (hash(x, y, dx, dy) > 0.5) {
+            bar(X - 0.05, 2.3, W + 0.1, 0.95, "#6b4a2c");
+            for (let q = 0; q < 6; q++) { bar(X - 0.04 + q * 0.07, 3.1, 0.065, 0.55, "#5f8a3f"); bar(X - 0.03 + q * 0.07, 3.45 + (q % 2) * 0.25, 0.04, 0.35, tone(["#d9536b", "#f1c84b", "#f3eee2"][q % 3])); }
+          }
+        } else if (fancy && kind === "door") {
+          const wd = tone(sh.trim);
+          bar(0.24, 0, 0.52, 7.6, sh.wall === "stone" ? shade(STONE, 0.8) : beam); bar(0.29, 0.3, 0.42, 6.7, wd);
+          for (const q of [0.375, 0.455, 0.54, 0.62]) bar(q, 0.3, hairX, 6.7, "rgba(0,0,0,.35)");
+          for (const q of [1.6, 5.2]) bar(0.29, q, 0.3, 0.4, "#2f3135");
+          bar(0.63, 3.2, 0.04, 0.6, "#d9b04c"); bar(0.2, 0, 0.6, 0.45, shade(STONE, 1.15));
+          bar(0.2, 7.6, 0.6, 0.5, shade(beam, 1.4));
+          bar(0.835, 5, 0.05, 1.5, "#2f3135"); bar(0.845, 5.25, 0.03, 0.9, "#ffd873");
+        }
+        if (!isGable) bar(-0.012, H - 1.5, 1.024, 1.5, "rgba(10,8,20,.22)");
+        bar(-0.012, 0, 1.024, full, shadeOver(dx, dy));
+        ctx.restore();
+      }
+
+      const cell = sh.cells.get(y * 100000 + x), E = 0.15, V = 0.1;
+      const planes = cell.planes.map(p => ({ ...p, d: turned(p.gx, p.gy).reduce((a, q) => a + q, 0) })).sort((p, q) => q.d - p.d);
+      for (const p of planes) {
+        const O = P3(0, 0, H + sh.k * p.c), X = P3(1, 0, H + sh.k * (p.gx + p.c)), Y = P3(0, 1, H + sh.k * (p.gy + p.c));
+        ctx.setTransform(D.multiply(new DOMMatrix([X.x - O.x, X.y - O.y, Y.x - O.x, Y.y - O.y, O.x, O.y])));
+        const [cv, N] = covering(b.material, sun(-p.gx, -p.gy) + 0.12), pat = ctx.createPattern(cv, "repeat");
+        pat.setTransform(new DOMMatrix([-p.gy / N, p.gx / N, -p.gx / N, -p.gy / N, 0, 0]));
+        ctx.beginPath();
+        const add = pts => { pts.forEach((q, i) => i ? ctx.lineTo(...q) : ctx.moveTo(...q)); ctx.closePath(); };
+        for (const t of p.tris) {
+          add(t);
+          if (!sh.gable) continue;
+
+          const [gx, gy] = sh.gable === "x" ? [1, 0] : [0, 1];
+          for (const k of [-1, 1]) if (!has(x + gx * k, y + gy * k)) { const at = gx ? x + (k > 0) : y + (k > 0), e = t.filter(q => q[gx ? 0 : 1] === at); if (e.length === 2) add([e[0], e[1], [e[1][0] + gx * k * V, e[1][1] + gy * k * V], [e[0][0] + gx * k * V, e[0][1] + gy * k * V]]); }
+        }
+        const nx = -p.gx, ny = -p.gy;
+        let eave = null;
+        if (!has(x + nx, y + ny) && Math.abs(p.gx * (x + 0.5 + nx * 0.5) + p.gy * (y + 0.5 + ny * 0.5) + p.c) < 0.01) {
+          const [a, c] = sideOf(x, y, nx, ny), ux = Math.abs(ny), uy = Math.abs(nx), over = sh.gable ? V : E;
+          const ea = has(x - ux, y - uy) || has(x - ux + nx, y - uy + ny) ? 0 : over, ec = has(x + ux, y + uy) || has(x + ux + nx, y + uy + ny) ? 0 : over;
+          const o0 = [a[0] + nx * E - ux * ea, a[1] + ny * E - uy * ea], o1 = [c[0] + nx * E + ux * ec, c[1] + ny * E + uy * ec];
+          add([a, c, o1, o0]); eave = [o0, o1];
+          if (sh.gable) { if (ea) add([a, o0, [a[0] - ux * ea, a[1] - uy * ea]]); if (ec) add([c, o1, [c[0] + ux * ec, c[1] + uy * ec]]); }
+        }
+        ctx.fillStyle = pat; ctx.fill(); ctx.strokeStyle = pat; ctx.lineWidth = 0.02; ctx.stroke();
+        if (eave && facesUs(nx, ny)) {
+          const z = H - sh.k * E, c = shade(Arena.TileArt.roofPaint(b.material).line.replace(/\s/g, ""), sun(nx, ny)); ctx.setTransform(D); ctx.strokeStyle = c; ctx.lineWidth = 0.5;
+          poly([P3(...eave[0], z), P3(...eave[1], z), P3(...eave[1], z - (b.material === "thatch" ? 0.9 : 0.4)), P3(...eave[0], z - (b.material === "thatch" ? 0.9 : 0.4))], c);
+        }
+
+        if (sh.gable) {
+          const [gx, gy] = sh.gable === "x" ? [1, 0] : [0, 1];
+          for (const k of [-1, 1]) {
+            if (has(x + gx * k, y + gy * k) || !facesUs(gx * k, gy * k)) continue;
+            const off = (k > 0 ? 1 : 0) + V * k, at = t => gx ? [x + off, y + t] : [x + t, y + off];
+            for (const [t0, t1] of [[0, 0.5], [0.5, 1]]) {
+              const q0 = at(t0), q1 = at(t1), m = [(q0[0] + q1[0]) / 2 - gx * k * 0.2, (q0[1] + q1[1]) / 2 - gy * k * 0.2];
+              const inHere = p.tris.some(t => { const cx = (t[0][0] + t[1][0] + t[2][0]) / 3, cy = (t[0][1] + t[1][1] + t[2][1]) / 3; return Math.abs((gx ? cy : cx) - (gx ? m[1] : m[0])) < 0.26; });
+              if (!inHere) continue;
+              const zz = q => H + sh.k * (p.gx * q[0] + p.gy * q[1] + p.c), lo = t => { const e = t === 0 || t === 1; return e && !has(...(gx ? [x, y + (t ? 1 : -1)] : [x + (t ? 1 : -1), y])) ? (t ? E : -E) : 0; };
+              const e0 = gx ? [q0[0], q0[1] + lo(t0)] : [q0[0] + lo(t0), q0[1]], e1 = gx ? [q1[0], q1[1] + lo(t1)] : [q1[0] + lo(t1), q1[1]];
+              const c = shade(beam, 1.25 * sun(gx * k, gy * k)); ctx.setTransform(D); ctx.strokeStyle = c; ctx.lineWidth = 0.5;
+              poly([P3(...e0, zz(e0)), P3(...e1, zz(e1)), P3(...e1, zz(e1) - 0.8), P3(...e0, zz(e0) - 0.8)], c);
+            }
+          }
+        }
+      }
+      const paint = Arena.TileArt.roofPaint(b.material);
+      for (const [m, n, valley] of cell.lines) line3([...m, Z(...m)], [...n, Z(...n)], valley ? 0.03 : 0.055, valley ? paint.line : paint.ridge);
+    }
+
+    function chimney(b) {
+      const sh = roofShape(b), [x, y] = b.chimney, H = standFt(g, x, y), r = 0.17, cx = x + 0.5, cy = y + 0.5, top = H + sh.k * sh.dist(cx, cy) + 2.8, brick = tone("#9a6b58");
+      const pts = [[cx - r, cy - r], [cx + r, cy - r], [cx + r, cy + r], [cx - r, cy + r]];
+      for (let i = 0; i < 4; i++) {
+        const p = pts[i], q = pts[(i + 1) % 4], nx = q[1] - p[1], ny = p[0] - q[0];
+        if (!facesUs(nx, ny)) continue;
+        const zp = H + sh.k * sh.dist(...p), zq = H + sh.k * sh.dist(...q); ctx.setTransform(D); ctx.strokeStyle = "rgba(20,14,8,.4)"; ctx.lineWidth = Math.max(0.5, s / 60);
+        poly([P3(...p, zp), P3(...q, zq), P3(...q, top), P3(...p, top)], shade(brick, sun(nx, ny)));
+        for (let z = Math.max(zp, zq) + 0.7; z < top; z += 0.7) line3([...p, z], [...q, z], 0.01, "rgba(40,20,14,.35)");
+      }
+      const e = 0.05; prism(pts.map(([a, c]) => [a + Math.sign(a - cx) * e, c + Math.sign(c - cy) * e]), top, top + 0.6, shade(STONE, 0.95));
+      prism(pts.map(([a, c]) => [cx + (a - cx) * 0.6, cy + (c - cy) * 0.6]), top + 0.6, top + 0.65, "#2a2320", { top: "#2a2320" });
+    }
+
+    const ring = (c, dx, dy, r, n = 18) => Array.from({ length: n }, (_, i) => { const a = i / n * Math.PI * 2, q = Math.cos(a) * r; return P3(c[0] - dy * q, c[1] + dx * q, c[2] + Math.sin(a) * r * 5); });
+
+    function tube(a, b, ra, rb, colour, cap = null) {
+      if (depthOf(a[0], a[1]) > depthOf(b[0], b[1])) { [a, b] = [b, a]; [ra, rb] = [rb, ra]; }
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dx = (b[0] - a[0]) / L, dy = (b[1] - a[1]) / L;
+      const A = ring(a, dx, dy, ra), B = ring(b, dx, dy, rb), pa = P3(...a), pb = P3(...b), l = Math.hypot(pb.x - pa.x, pb.y - pa.y) || 1, nx = -(pb.y - pa.y) / l, ny = (pb.x - pa.x) / l;
+      const ext = (R, k) => R.reduce((m, q) => (q.x * nx + q.y * ny) * k > (m.x * nx + m.y * ny) * k ? q : m), a0 = ext(A, 1), a1 = ext(A, -1), b0 = ext(B, 1), b1 = ext(B, -1);
+      ctx.setTransform(D); ctx.strokeStyle = "rgba(20,14,8,.5)"; ctx.lineWidth = Math.max(0.5, s / 60); ctx.lineJoin = "round";
+      poly(A, shade(colour, 0.7));
+      const w = Math.max(ra, rb) * s * 1.3, up = ny < 0 ? 1 : -1, gr = ctx.createLinearGradient(pa.x + nx * w * up, pa.y + ny * w * up, pa.x - nx * w * up, pa.y - ny * w * up);
+      gr.addColorStop(0, shade(colour, 1.15)); gr.addColorStop(0.35, shade(colour, 1.05)); gr.addColorStop(1, shade(colour, 0.55));
+      poly([a0, b0, b1, a1], gr);
+      poly(B, cap || shade(colour, 0.85));
+      return { A, B, b, rb, dx, dy };
+    }
+
+    const beam3 = (a, b, w, colour) => { line3(a, b, w + 0.035, shade(colour, 0.45)); line3(a, b, w, colour); };
+
+    function wheel(c, dx, dy, r, wood = "#7a5230") {
+      const k = facesUs(dx, dy) ? 1 : -1, back = ring([c[0] - dx * 0.05 * k, c[1] - dy * 0.05 * k, c[2]], dx, dy, r, 22), out = ring([c[0] + dx * 0.05 * k, c[1] + dy * 0.05 * k, c[2]], dx, dy, r, 22), f = [c[0] + dx * 0.05 * k, c[1] + dy * 0.05 * k, c[2]];
+      const inner = ring(f, dx, dy, r * 0.74, 22), path = R => { R.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath(); };
+      ctx.setTransform(D); ctx.lineWidth = Math.max(0.5, s / 60); ctx.strokeStyle = "rgba(20,14,8,.6)";
+      ctx.fillStyle = "#33383f"; ctx.beginPath(); path(back); path([...inner].reverse()); ctx.fill("evenodd");
+      ctx.fillStyle = wood; ctx.beginPath(); path(out); path(inner); ctx.fill("evenodd"); ctx.stroke();
+      const hub = P3(...f); ctx.strokeStyle = shade(wood, 0.8); ctx.lineWidth = Math.max(0.8, s * 0.045);
+      for (let i = 0; i < 22; i += 22 / 8) { const q = inner[Math.floor(i)]; ctx.beginPath(); ctx.moveTo(hub.x, hub.y); ctx.lineTo(q.x, q.y); ctx.stroke(); }
+      ctx.strokeStyle = "rgba(20,14,8,.6)"; ctx.lineWidth = Math.max(0.5, s / 60); poly(ring(f, dx, dy, r * 0.22, 10), "#4b5560");
+    }
+
+    function flame3(c, h, magic = false) {
+      const p = P3(...c), t = h * ISO_FT * s, w = t * 0.42; ctx.setTransform(D);
+      const glow = ctx.createRadialGradient(p.x, p.y - t * 0.4, 0, p.x, p.y - t * 0.4, t * 1.8); glow.addColorStop(0, magic ? "rgba(170,210,255,.5)" : "rgba(255,190,90,.5)"); glow.addColorStop(1, "rgba(255,190,90,0)");
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(p.x, p.y - t * 0.4, t * 1.8, 0, Math.PI * 2); ctx.fill();
+      for (const [f, c2] of magic ? [[1, "#6fa8f0"], [0.66, "#b9dbff"], [0.34, "#f6fbff"]] : [[1, "#e4611f"], [0.7, "#f79a2c"], [0.38, "#ffe58a"]]) {
+        ctx.fillStyle = c2; ctx.beginPath(); ctx.moveTo(p.x + w * 0.1 * f, p.y - t * f);
+        ctx.bezierCurveTo(p.x + w * 0.35 * f, p.y - t * 0.6 * f, p.x + w * f, p.y - t * 0.35 * f, p.x + w * 0.45 * f, p.y); ctx.lineTo(p.x - w * 0.45 * f, p.y);
+        ctx.bezierCurveTo(p.x - w * 1.05 * f, p.y - t * 0.3 * f, p.x - w * 0.2 * f, p.y - t * 0.55 * f, p.x + w * 0.1 * f, p.y - t * f); ctx.fill();
+      }
+    }
+
+    function lamp(l) {
+      const cx = l.x + 0.5, cy = l.y + 0.5, z = g.floorFt?.(l.x, l.y) || 0, magic = l.type === "magic", iron = "#3b3f45";
+      if (g.isWall(l.x, l.y)) {
+        const d = DIRS.find(([dx, dy]) => facesUs(dx, dy) && g.inBounds(l.x + dx, l.y + dy) && !g.isWall(l.x + dx, l.y + dy)), h = standFt(g, l.x, l.y);
+        const at = d && h >= 8 ? [cx + d[0] * 0.62, cy + d[1] * 0.62, 6] : [cx, cy, h + 1.4];
+        if (d && h >= 8) beam3([cx + d[0] * 0.48, cy + d[1] * 0.48, 4.6], at, 0.04, iron);
+        beam3([at[0], at[1], at[2] - 1.4], at, 0.05, "#6b4a2a");
+        return void (l.lit && flame3(at, 1.9, magic));
+      }
+      switch (l.type) {
+        case "campfire": {
+          const stones = Array.from({ length: 9 }, (_, i) => { const a = i / 9 * Math.PI * 2; return [cx + Math.cos(a) * 0.36, cy + Math.sin(a) * 0.36]; }).sort((p, q) => depthOf(...p) - depthOf(...q)), mid = depthOf(cx, cy);
+          for (const q of stones) if (depthOf(...q) < mid) drum(...q, 0.075, z, z + 0.55, "#8a857c", "#a39e94");
+          for (const a of [0.4, 1.5, 2.6]) tube([cx - Math.cos(a) * 0.24, cy - Math.sin(a) * 0.24, z + 0.25], [cx + Math.cos(a) * 0.24, cy + Math.sin(a) * 0.24, z + 0.45], 0.05, 0.05, "#5a3a1e", "#b8925f");
+          if (l.lit) flame3([cx, cy, z + 0.4], 3.2);
+          for (const q of stones) if (depthOf(...q) >= mid) drum(...q, 0.075, z, z + 0.55, "#8a857c", "#a39e94");
+          return;
+        }
+        case "brazier":
+          drum(cx, cy, 0.1, z, z + 1.6, iron); drum(cx, cy, 0.27, z + 1.6, z + 2.5, "#33363b", l.lit ? "#e8642a" : "#26221f");
+          return void (l.lit && flame3([cx, cy, z + 2.4], 2.6));
+        case "candles":
+          for (const [dx, dy, h] of [[-0.18, 0.02, 1], [0.12, -0.1, 1.4], [0.05, 0.16, 0.8]]) { drum(cx + dx, cy + dy, 0.045, z, z + h, "#efe6cf", "#fff7e0"); if (l.lit) flame3([cx + dx, cy + dy, z + h], 0.8); }
+          return;
+        case "lantern": case "lamp":
+          drum(cx, cy, 0.16, z, z + 0.3, iron, iron); drum(cx, cy, 0.12, z + 0.3, z + 1.3, l.lit ? "#ffd977" : "#5a564e"); drum(cx, cy, 0.16, z + 1.3, z + 1.6, iron, iron);
+          return void (l.lit && flame3([cx, cy, z + 0.4], 0.9));
+        default:
+          drum(cx, cy, 0.12, z, z + 0.3, "#5a3a1e", "#7a5230"); beam3([cx, cy, z + 0.2], [cx, cy, z + 3.6], 0.06, "#6b4a2a");
+          return void (l.lit && flame3([cx, cy, z + 3.5], 2, magic));
+      }
+    }
+
+    function railings(x, y) {
+      const look = Arena.TileArt.lookAt(g, x, y), alongX = Arena.TileArt.bridgeAxis(g, x, y) === "x", wood = tone("#8b6740");
+      const isBridge = (nx, ny) => g.inBounds(nx, ny) && Arena.TileArt.BRIDGES.has(Arena.TileArt.lookAt(g, nx, ny));
+      for (const k of facesUs(alongX ? 0 : 1, alongX ? 1 : 0) ? [-1, 1] : [1, -1]) {
+        if (alongX ? isBridge(x, y + k) : isBridge(x + k, y)) continue;
+        const off = k < 0 ? 0.07 : 0.93, at = t => alongX ? [x + t, y + off] : [x + off, y + t];
+        const slab = (t0, t1, w, z0, z1, c, top) => { const p = at(t0), q = at(t1); return alongX ? [p[0], p[1] - w, q[0], q[1] + w, z0, z1, c, top] : [p[0] - w, p[1], q[0] + w, q[1], z0, z1, c, top]; };
+        if (look === "bridge-stone") { box(...slab(0, 1, 0.07, 0, 1.9, STONE)); box(...slab(0, 1, 0.095, 1.9, 2.3, shade(STONE, 1.08))); continue; }
+        const first = !(alongX ? isBridge(x - 1, y) : isBridge(x, y - 1)), last = !(alongX ? isBridge(x + 1, y) : isBridge(x, y + 1)), broken = look === "bridge-broken";
+        const posts = [first ? 0.06 : 0, ...(last ? [0.94] : [])];
+        if (look === "bridge-rope") { for (const z of [1.3, 2.7]) { const n = 6; for (let i = 0; i < n; i++) { const f = t => z - 0.5 * Math.sin(t * Math.PI); line3([...at(i / n), f(i / n)], [...at((i + 1) / n), f((i + 1) / n)], 0.03, "#b59a68"); } } }
+        else if (broken) { line3([...at(0), 2.3], [...at(0.35), 1.9], 0.05, wood); line3([...at(0.75), 1.5], [...at(1), 2.3], 0.05, wood); }
+        else for (const z of [1.1, 2.3]) box(...slab(0, 1, 0.025, z, z + 0.3, wood));
+        for (const t of posts) box(...slab(Math.max(0, t - 0.05), Math.min(1, t + 0.05), 0.05, 0, 2.9, shade(wood, 0.9)));
+      }
+    }
+
+    function fireplace(x, y, h, pc) {
+      const d = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[pc.facing || "s"], cx = x + 0.5, cy = y + 0.5, low = view3.walls === "low";
+      const sq = (a0, a1, b0, b1) => { const f = (a, b) => [cx - d[1] * a + d[0] * b, cy + d[0] * a + d[1] * b]; return [f(a0, b0), f(a1, b0), f(a1, b1), f(a0, b1)]; };
+      if (facesUs(...d)) {
+        const H = h;
+        prism(sq(-0.48, 0.48, 0.45, 0.62), 0, H, STONE, { side: len => courses(len, 0, H, STONE, 3, 1.2) });
+        const ends = sq(-0.3, 0.3, 0.62, 0.62); facet(ends[0], ends[1], 0);
+        const o = Math.min(3.8, H - 0.6);
+        ctx.fillStyle = "#1d1613"; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, o * 0.75); ctx.quadraticCurveTo(0.3, o * 1.25, 0.6, o * 0.75); ctx.lineTo(0.6, 0); ctx.fill();
+        const f = [cx + d[0] * 0.63, cy + d[1] * 0.63];
+        tube([f[0] - d[1] * 0.2, f[1] + d[0] * 0.2, 0.35], [f[0] + d[1] * 0.2, f[1] - d[0] * 0.2, 0.35], 0.05, 0.05, "#5a3a1e", "#b8925f");
+        flame3([f[0], f[1], 0.5], Math.min(2.8, o * 0.7));
+        prism(sq(-0.44, 0.44, 0.62, 0.86), 0, 0.3, shade(STONE, 0.95));
+        if (!low) prism(sq(-0.54, 0.54, 0.45, 0.7), 5, 5.5, tone("#6b4c33"));
+      }
+      if (!low) { prism(sq(-0.4, 0.4, -0.3, 0.6), h, h + 2.2, STONE, { side: len => courses(len, h, h + 2.2, STONE, 1, 1.1) }); prism(sq(-0.46, 0.46, -0.36, 0.66), h + 2.2, h + 2.7, shade(STONE, 1.05)); prism(sq(-0.22, 0.22, -0.1, 0.36), h + 2.7, h + 2.72, "#241c18", { top: "#241c18" }); }
+    }
+
+    function counter3(x, y) {
+      const base = g.floorFt?.(x, y) || 0, h = base + (view3.walls === "low" ? 1.5 : 3.2), wood = tone("#8a5c34"), isC = (nx, ny) => g.inBounds(nx, ny) && Arena.TileArt.lookAt(g, nx, ny) === "counter" && g.get(nx, ny) === "low";
+      const wallish = (nx, ny) => isC(nx, ny) || (g.inBounds(nx, ny) && g.get(nx, ny) === "wall"), i = 0.08;
+      const x0 = x + (wallish(x - 1, y) ? 0 : i), x1 = x + 1 - (wallish(x + 1, y) ? 0 : i), y0 = y + (wallish(x, y - 1) ? 0 : i), y1 = y + 1 - (wallish(x, y + 1) ? 0 : i);
+      const edges = [!isC(x, y - 1), !isC(x + 1, y), !isC(x, y + 1), !isC(x - 1, y)];
+      prism([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], base, h - 0.35, wood, { open: k => edges[k], side: len => {
+        bar(-0.012, 0, len + 0.024, h - base, wood); bar(0, 0, len, 0.4, "rgba(0,0,0,.35)");
+        const z = 0.7, H = h - base - 1.4; if (H > 0.4) { bar(0.1, z, len - 0.2, H, "rgba(0,0,0,.22)"); bar(0.14, z + 0.2, len - 0.28, H - 0.3, "rgba(255,220,170,.14)"); }
+      } });
+      const o = 0.07;
+      prism([[x0 - (x0 > x ? o : 0), y0 - (y0 > y ? o : 0)], [x1 + (x1 < x + 1 ? o : 0), y0 - (y0 > y ? o : 0)], [x1 + (x1 < x + 1 ? o : 0), y1 + (y1 < y + 1 ? o : 0)], [x0 - (x0 > x ? o : 0), y1 + (y1 < y + 1 ? o : 0)]], h - 0.35, h, tone("#a8713f"), { open: k => edges[k], line: false });
+      const t = hash(x, y, 2), mx = x + 0.3 + t * 0.4, my = y + 0.3 + hash(y, x, 4) * 0.4;
+      if (t > 0.5) { drum(mx, my, 0.07, h, h + 0.8, "#b98a4e", "#f1e6c8"); } else { drum(mx, my, 0.05, h, h + 0.9, "#3f6b4a"); drum(mx, my, 0.02, h + 0.9, h + 1.4, "#3f6b4a", "#c9a06a"); }
+    }
+
+    function doorFace(dr, along, cx, cy, h, colour) {
+      if (S < 14) return;
+      let a, b, n;
+      if (dr.open) {
+        n = along === "x" ? [1, 0] : [0, 1];
+        const k = facesUs(...n) ? -0.28 : -0.4;
+        [a, b] = along === "x" ? [[cx + k, cy + 0.02], [cx + k, cy + 0.74]] : [[cx + 0.02, cy + k], [cx + 0.74, cy + k]];
+      } else {
+        n = along === "x" ? [0, 1] : [1, 0];
+        const k = facesUs(...n) ? 0.07 : -0.07;
+        [a, b] = along === "x" ? [[cx - 0.4, cy + k], [cx + 0.4, cy + k]] : [[cx + k, cy - 0.4], [cx + k, cy + 0.4]];
+      }
+      if (!facesUs(...n)) n = [-n[0], -n[1]];
+      const len = facet(a, b, 0), iron = "#30343a";
+      switch (dr.material) {
+        case "glass":
+          for (const f of [0, 0.31, 0.63, 0.94]) bar(len * f, 0, len * 0.06, h, "#5b4330");
+          for (const f of [0, 0.33, 0.64, 0.95]) bar(0, h * f, len, 0.32, "#5b4330");
+          return;
+        case "stone":
+          bar(len * 0.14, h * 0.1, len * 0.72, h * 0.8, "rgba(0,0,0,.2)"); bar(len * 0.19, h * 0.13, len * 0.62, h * 0.74, "rgba(255,255,255,.16)"); bar(len * 0.44, h * 0.42, len * 0.12, 0.7, "rgba(0,0,0,.4)");
+          return;
+        case "metal":
+          for (const f of [0.06, 0.48, 0.9]) { bar(0, h * f, len, 0.45, "#3d454f"); for (let i = 0; i < 6; i++) bar(len * (0.06 + i * 0.17), h * f + 0.12, 0.03, 0.2, "#aab4bf"); }
+          break;
+        default:
+          for (let i = 0; i < 5; i++) { if (i) bar(len * i / 5, 0, hairX, h, "rgba(30,14,4,.55)"); if (i % 2) bar(len * i / 5, 0, len / 5, h, "rgba(255,220,170,.08)"); }
+          for (const f of [0.14, 0.76]) { bar(0, h * f, len * 0.78, 0.42, iron); bar(len * 0.7, h * f - 0.15, 0.05, 0.72, iron); }
+      }
+      bar(len * 0.84, h * 0.45, 0.05, 0.75, "#d1a94c");
+      bar(0, 0, len, h, `rgba(16,12,30,${Math.max(0, 0.8 - sun(...n)).toFixed(3)})`);
     }
 
     function door(dr) {
@@ -1083,9 +1910,11 @@
         list.push([...slab(-0.4, 0.4, -0.07, 0.07), 0, top * 0.97, colour]);
       }
       boxes(list);
+      if (dr.kind !== "portcullis") doorFace(dr, along, cx, cy, top * 0.97, colour);
 
       if (wh > top) block(dr.x, dr.y, wh, top, null, wallNb);
     }
+    const woodOrBlock = (x, y, h) => (Arena.TileArt.lookAt(g, x, y) === "fireplace" && Arena.TileArt.themeOf(g).wall === "wood") ? woodWall(x, y, h) : block(x, y, h);
     for (const it of items) { ctx.globalAlpha = it.see ? 0.28 : 1; it.draw(); }
     ctx.globalAlpha = 1;
 
@@ -1358,12 +2187,13 @@
     const zones = b ? b.zones.filter(z => z.obscures || z.darkness) : [];
     if (amb === 2 && !zones.length) return;
     const sources = b && amb < 2 ? V.lightSources(b) : [];
-    const key = [amb, view.x0, view.y0, view.x1, view.y1, g.width, g.doors?.size ? g.rev : 0, ...zones.map(z => z.id + ":" + JSON.stringify(b.zoneCenter(z))),
+    const key = [amb, !!iso, g.theme, view.x0, view.y0, view.x1, view.y1, g.width, g.doors?.size ? g.rev : 0, ...zones.map(z => z.id + ":" + JSON.stringify(b.zoneCenter(z))),
       ...sources.map(s => `${s.at.x},${s.at.y},${s.at.z || 0},${s.bright},${s.dim}`)].join("|");
     if (lightCache.key !== key || lightCache.grid !== g) {
       const cells = [];
       for (let y = view.y0; y <= view.y1; y++) for (let x = view.x0; x <= view.x1; x++) {
-        if (g.isWall(x, y)) continue;
+
+        if (g.isWall(x, y) && !(iso && (g.theme || "plain") !== "plain" && Arena.TileArt.lookAt(g, x, y) === "cave")) continue;
         const l = b ? V.lightAt(b, { x, y, z: 0 }, sources) : { level: amb, magical: false };
         const fog = zones.some(z => z.obscures && b.inZone(z, { x, y, z: 0, size: 1 }));
         const shade = l.magical ? 0.62 : l.level === 0 ? 0.42 : l.level === 1 ? 0.18 : 0;

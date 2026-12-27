@@ -1243,5 +1243,14 @@
     }
   }
 
-  Arena.TileArt = { THEMES, LOOKS, PIECES, BRIDGES, themeOf, lookAt, begin, drawCell, drawPieces, drawPiece, pieces };
+  const bridgeAxis = (g, x, y) => regions(g).axis[y * g.width + x] === 2 ? "y" : "x";
+
+  const rockTop = (ctx, x, y, S, dpr) => ctx.drawImage(edgeAt("cave", "cave", 511, x, y, S, dpr), 0, 0, S, S);
+
+  const bareFloor = (ctx, g, x, y, S, dpr, px, py) => ctx.drawImage(squareImage(themeOf(g).floor, themeOf(g).floor, floorVariant(x, y), {}, S, dpr), px, py, S, S);
+
+  const roofPaint = material => { const C = roofColours()[material] || roofColours().terracotta; return { base: rgb(C.base), line: rgb(C.line), ridge: rgb(C.ridge) }; };
+
+  Arena.TileArt = { THEMES, LOOKS, PIECES, BRIDGES, themeOf, lookAt, begin, drawCell, drawPieces, drawPiece, pieces,
+    joins, roundedCorners, isRoundable, bridgeAxis, rockTop, bareFloor, roofPaint, flat, isDark };
 })();
