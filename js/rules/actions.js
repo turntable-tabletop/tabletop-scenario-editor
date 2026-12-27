@@ -168,7 +168,9 @@
       async run(battle, actor, sel) {
         const t = sel.targets[0];
         battle.log(`${actor.name} tries to shove ${t.name}.`, { actor });
-        const s = await battle.savingThrow(t, bestOf(t), unarmedDc(actor), { label: "Shove", by: actor });
+
+        const disReason = actor.features.map(f => f.shoveDisadvantage?.(battle, actor, t)).find(Boolean) || null;
+        const s = await battle.savingThrow(t, bestOf(t), unarmedDc(actor), { label: "Shove", by: actor, disReason });
         if (s.success) return;
         const choice = await battle.ask(actor, {
           title: "Shove", text: `${t.name} gives way. Knock it Prone or push it 5 feet?`,

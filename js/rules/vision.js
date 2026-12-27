@@ -126,6 +126,8 @@
             if (S.truesight >= dd || S.devilsSight >= dd) continue;
 
             if (zone.ownerId === viewer.id && (viewer.features || []).some(f => f.seesOwnDarkness)) continue;
+
+            if (zone.clearFor?.includes(viewer.id)) continue;
             blocked = true; reason = "magical Darkness"; break;
           }
 

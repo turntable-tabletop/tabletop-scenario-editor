@@ -89,6 +89,8 @@
         const r = await battle.abilityCheck(c, "dex", 10, { skill: "acrobatics", label: "Land the jump" });
         if (!r.success) { battle.addEffect(c, "prone", { source: c }); battle.log(`${c.name} lands badly and falls Prone.`, { actor: c }); }
       }
+
+      if (!leap && R().isActive(c)) await battle.runHooks("afterLongJump", c);
       battle.changed();
     }
   };
