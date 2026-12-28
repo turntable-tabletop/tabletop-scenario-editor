@@ -32,11 +32,23 @@
       name: "Held aloft", tone: "bad", aloft: true,
       text: "Held up in the air by Telekinesis. It falls when the hold ends."
     },
+    tkDisarmed: {
+      name: "Weapon pulled away", tone: "bad", label: e => `Lost ${e.data.name}`,
+      text: "Telekinesis pulled its weapon away; picking it up takes its free object interaction within 5 ft of where it landed.",
+      blocksAction: (a, e) => (a.id === e.data.weaponId || (a.weapon && a.weapon.name === e.data.name)) && `The ${e.data.name} is on the ground`,
+      grantsActions: e => [{
+        id: "pick-up-tk", name: `Pick Up the ${e.data.name}`, cost: "free", tags: ["basic"], target: { type: "none" },
+        text: "Pick up your weapon (your free object interaction; within 5 ft of where it landed).",
+        usable: (b, c) => c.turn?.used?.interact ? "Already interacted with an object this turn" : b.distance(c, { x: e.data.x, y: e.data.y, z: 0, size: 1 }) > 5 ? "Too far from it" : true,
+        async run(b, c) { if (c.turn?.used) c.turn.used.interact = true; b.removeEffect(c, e); b.log(`${c.name} picks up the ${e.data.name}.`, { actor: c }); },
+        estimate: () => 6
+      }]
+    },
     telekinesis: {
       name: "Telekinesis", tone: "good",
       text: "A Magic action each turn moves a creature up to 30 ft (Strength save) or lifts it into the air.",
       label: () => "Telekinesis",
-      grantsActions: (e, c) => [telekinesisAction(e)],
+      grantsActions: (e, c) => [telekinesisAction(e), telekinesisObjectAction(e)],
 
       onRemove(battle, c, e) {
         for (const t of battle.combatants) for (const x of [...t.effects]) if (x.sourceId === c.id && x.data?.tk) battle.removeEffect(t, x);
@@ -174,6 +186,77 @@
       async run(battle, actor, sel) { await telekinesisMove(battle, actor, sel.targets[0], e.data.dc); },
       estimate(battle, actor, sel) { return tkValue(battle, actor, sel.targets[0], e.data.dc); }
     };
+  }
+
+  const MADE = /sword|axe|mace|spear|pike|halberd|glaive|dagger|scimitar|rapier|trident|morningstar|flail|hammer|lance|javelin|sickle|scythe|club|quarterstaff|staff|sling|bow|crossbow|dart|whip|blowgun|maul|pick/i;
+  function heldWeapons(t) {
+    const list = (t.actions || []).filter(a => a.weapon && !a.weapon.unarmed && (t.kind === "hero" || MADE.test(a.weapon.name || a.name)) && !t.effects.some(e => e.key === "tkDisarmed" && e.data.name === (a.weapon.name || a.name)));
+    return [...new Map(list.map(a => [a.weapon.name || a.name, a])).values()];
+  }
+
+  function tkObjectAt(battle, p) {
+    const O = Arena.Objects, g = battle.grid;
+    const c = battle.combatants.find(o => !o.dead && !R().isRemoved(o) && battle.covers(o, p.x, p.y));
+    if (c) return heldWeapons(c).length ? { kind: "weapon", holder: c } : null;
+    const d = g.doorAt(p.x, p.y);
+    if (d && d.kind === "door") return { kind: "door", door: d };
+    const prop = O.propAt(g, p.x, p.y);
+    if (prop) return { kind: "prop", prop };
+    return null;
+  }
+
+  function telekinesisObjectAction(e) {
+    return {
+      id: "telekinesis-object", name: "Telekinesis: move an object", cost: "action", tags: ["spell-rider"],
+      text: "Magic action: move a Huge or smaller object within 60 ft up to 30 ft (a table, crate, barrel…); pull a weapon out of a creature's grip (Strength save); or open or close a door that isn't locked or barred.",
+      target: { type: "point", range: 60 }, pointLabel: () => "Grab this object",
+      validPoint(b, a, p) {
+        if (b.distance(a, { x: p.x, y: p.y, z: 0, size: 1 }) > 60) return "Out of range (60 ft)";
+        const o = tkObjectAt(b, p);
+        if (!o) return "No object Telekinesis can move there";
+        if (o.kind === "door" && (o.door.commandOnly || Arena.Objects.shutTo(b, a, o.door))) return "Locked, barred or held shut";
+        if (o.kind === "door" && o.door.open && Arena.Objects.occupied(b, o.door)) return "Someone is in the doorway";
+        if (o.kind === "weapon" && o.holder === a) return "Not your own weapon";
+        return true;
+      },
+      candidatePoints: (b, a) => b.enemiesOf(a).filter(t => R().isActive(t) && heldWeapons(t).length).map(t => ({ x: t.x, y: t.y, z: 0 })),
+      async run(battle, actor, sel) { await telekinesisObject(battle, actor, sel.point, e.data.dc); },
+      estimate(b, a, sel) {
+        const o = sel.point && tkObjectAt(b, sel.point);
+        if (!o || o.kind !== "weapon" || !b.hostile(a, o.holder)) return 0;
+        return b.failChance(o.holder, "str", e.data.dc) * (o.holder.kind === "hero" ? 8 : 5);
+      }
+    };
+  }
+  async function telekinesisObject(battle, actor, p, dc) {
+    const o = tkObjectAt(battle, p), g = battle.grid, O = Arena.Objects;
+    if (!o) return;
+    const reach = (from, x, y) => battle.distance({ x: from.x, y: from.y, z: 0, size: 1 }, { x, y, z: 0, size: 1 }) <= 30 && battle.distance(actor, { x, y, z: 0, size: 1 }) <= 60;
+    if (o.kind === "door") { O.setOpen(battle, actor, o.door, !o.door.open, " with Telekinesis"); return; }
+    if (o.kind === "prop") {
+      const from = o.prop, look = g.lookAt(from.x, from.y), i = from.y * g.width + from.x, hp = g.propHp?.get(i);
+      const valid = (x, y) => !reach(from, x, y) ? "Too far" : g.get(x, y) !== "floor" || g.doorAt(x, y) || O.objectAt(g, x, y) || battle.combatants.some(c => !c.dead && battle.covers(c, x, y)) ? "Needs an empty floor square" : true;
+      const to = await battle.pickSquare(actor, { title: "Telekinesis", text: `Where does the ${from.name.toLowerCase()} go (up to 30 ft)?`, valid, ai: () => null });
+      if (!to || valid(to.x, to.y) !== true) return;
+      g.set(from.x, from.y, "floor");
+      g.propHp?.delete(i);
+      g.set(to.x, to.y, "low", look);
+      if (hp != null) (g.propHp = g.propHp || new Map()).set(to.y * g.width + to.x, hp);
+      battle.changed();
+      battle.log(`${actor.name} moves the ${from.name.toLowerCase()} with Telekinesis.`, { actor });
+      return;
+    }
+    const t = o.holder, weapons = heldWeapons(t);
+    const id = weapons.length > 1 ? await battle.ask(actor, { title: "Telekinesis", text: `Which of ${t.name}'s weapons?`, options: weapons.map((a, k) => ({ id: a.id, label: a.weapon.name || a.name, primary: k === 0 })), ai: () => weapons[0].id }) : weapons[0].id;
+    const w = weapons.find(a => a.id === id) || weapons[0], name = w.weapon.name || w.name;
+
+    const okLand = (x, y) => reach(t, x, y) && g.inBounds(x, y) && g.get(x, y) !== "wall" ? true : "Too far";
+    const away = () => { let best = null; for (let y = 0; y < g.height; y++) for (let x = 0; x < g.width; x++) if (okLand(x, y) === true) { const d = battle.distance(t, { x, y, z: 0, size: 1 }); if (!best || d > best.d) best = { x, y, d }; } return best; };
+    const land = await battle.pickSquare(actor, { title: "Telekinesis", text: `Where does the ${name} land (up to 30 ft from ${t.name})?`, valid: okLand, ai: away }) || away() || { x: t.x, y: t.y };
+    const s = await battle.savingThrow(t, "str", dc, { label: "Telekinesis", by: actor });
+    if (s.success) { battle.log(`${t.name} keeps hold of the ${name}.`, { actor: t }); return; }
+    battle.addEffect(t, "tkDisarmed", { source: actor, data: { weaponId: w.id, name, x: land.x, y: land.y } });
+    battle.log(`${actor.name} tears the ${name} out of ${t.name}'s grip with Telekinesis.`, { actor });
   }
   function tkValue(battle, actor, t, dc) {
     if (!battle.hostile(actor, t) || R().sizeRank(t) > 4 || R().hasEffect(t, "restrained")) return 0;
@@ -483,7 +566,7 @@
       }
     },
     {
-      ...base({ name: "Telekinesis", level: 5, concentration: true, text: "Concentration. For up to 10 minutes, as a Magic action (including when you cast it) you move a Huge or smaller creature within 60 ft: it makes a Strength save, or you move it up to 30 ft (you can lift it into the air) and it's Restrained until the end of your next turn. A lifted creature falls when that ends, unless you hold it again; switching to another creature lets the old one go. (Moving objects isn't simulated.)" }),
+      ...base({ name: "Telekinesis", level: 5, concentration: true, text: "Concentration. For up to 10 minutes, as a Magic action (including when you cast it) you move a Huge or smaller creature within 60 ft: it makes a Strength save, or you move it up to 30 ft (you can lift it into the air) and it's Restrained until the end of your next turn. A lifted creature falls when that ends, unless you hold it again; switching to another creature lets the old one go. Later Magic actions can move an object instead: up to 30 ft if nobody holds it (a table, crate or barrel), out of a creature's grip on a failed Strength save (a weapon), or open or close a door. (The first use, on casting, is on a creature.)" }),
       tags: ["spell", "concentration"],
       target: { type: "creature", who: "any", range: 60 },
       validTarget: (b, a, t, from) => t === a ? "Not yourself" : inRange(b, a, t, 60, from),
