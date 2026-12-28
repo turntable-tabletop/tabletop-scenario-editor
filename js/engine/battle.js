@@ -2029,7 +2029,8 @@
       let m = 1;
       const ignoresResistance = attacker?.features.some(f => f.ignoresResistance?.(type, source, attacker));
       if (R().resistances(target).includes(type) && !ignoresResistance && !target._ignoreResist) m *= 0.5;
-      if (R().vulnerabilities(target).includes(type)) m *= 2;
+
+      if (R().vulnerabilities(target).includes(type) || target.features.some(f => f.vulnerableTo?.(type, attacker, source))) m *= 2;
       return m;
     }
 

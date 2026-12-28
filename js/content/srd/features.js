@@ -39,6 +39,12 @@
     },
     { id: "flyby", name: "Flyby", text: "Doesn't provoke Opportunity Attacks when it flies out of reach.", noOpportunityAttacks: true },
     { id: "monster-spider-climb", name: "Spider Climb", climbs: true, text: "Climbs up, down and across walls and along ceilings at its Speed." },
+    {
+
+      id: "monster-bless-vulnerable", name: "Vulnerable to blessed weapons",
+      text: "Vulnerable to Piercing damage from weapons wielded by creatures under the effect of a Bless spell.",
+      vulnerableTo: (type, attacker, source) => type === "piercing" && !!(source?.weapon || source?.tags?.includes("weapon")) && !!attacker?.effects?.some(e => e.key === "blessed")
+    },
     { id: "monster-web-walker", name: "Web Walker", ignoresWebs: true, text: "Webs never Restrain it (the Web spell and other webbing)." },
     { id: "incorporeal-movement", name: "Incorporeal Movement", text: "Moves through other creatures as if they were Difficult Terrain. (Walls stay solid in the arena.)", passThroughCreatures: true },
     {

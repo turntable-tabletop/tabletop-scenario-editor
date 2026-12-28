@@ -22,6 +22,7 @@
   const SKIP_SPELLS = ["mage-armor"];
 
   const MONSTER_FIXES = {};
+  const CONDITION_WORD = /^(blinded|charmed|deafened|exhaustion|frightened|grappled|incapacitated|invisible|paralyzed|petrified|poisoned|prone|restrained|stunned|unconscious)\b/;
 
   const TRAIT_FEATURES = {
     "Magic Resistance": "magic-resistance",
@@ -273,14 +274,16 @@
       speedNote: Object.entries(s).filter(([k, v]) => k !== "walk" && k !== "fly" && k !== "swim" && k !== "climb" && k !== "hover" && v).map(([k, v]) => `${cap(k)} ${v} ft.`).join(", "),
       initiative: d.init,
       abilities: Object.assign({ str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }, d.abilities),
-      saves: d.saves || [], resist: d.resist || [], immune: d.immune || [], vuln: d.vuln || [], conditionImmune: d.conditionImmune || [],
+
+      saves: d.saves || [], resist: d.resist || [], immune: (d.immune || []).filter(x => !CONDITION_WORD.test(x)), vuln: (d.vuln || []).filter(x => !/ /.test(x)),
+      conditionImmune: [...(d.conditionImmune || []), ...(d.immune || []).map(x => CONDITION_WORD.exec(x)?.[1]).filter(Boolean)],
 
       skillProf: Object.fromEntries(Object.keys(d.skills || {}).map(k => [k, 1])),
       skillBonus: Object.fromEntries(Object.entries(d.skills || {}).map(([k, v]) => [k, v - Math.floor(((d.abilities?.[Arena.Rules.SKILLS[k]] ?? 10) - 10) / 2)])),
       skillTotals: d.skills || {},
 
       level: Math.max(1, Math.floor(crValue(d.cr))),
-      actions: [], features: [], resources: {}, color: TYPE_COLORS[typeWord] || "#7A6A5A"
+      actions: [], features: (d.vuln || []).some(x => /bless spell/i.test(x)) ? ["monster-bless-vulnerable"] : [], resources: {}, color: TYPE_COLORS[typeWord] || "#7A6A5A"
     };
 
     for (const tr of d.traits || []) {
