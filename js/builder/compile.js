@@ -705,7 +705,7 @@
     template.carried = Math.round(carried * 100) / 100;
     if (itemList.some(x => x.def.id === "bag-of-holding")) template.carryBonus = 495;
     const capacity = Arena.Rules.carryCapacity({ abilities: scores, template, size: 1, features: template.features });
-    if (template.carried > capacity) warnings.push(`Carrying ${template.carried} lb, over your capacity of ${capacity} lb: your Speed is 5 ft in battle.`);
+    if (template.carried > capacity) warnings.push(template.ignoresOverload ? `Carrying ${template.carried} lb, over your capacity of ${capacity} lb (your boots keep your Speed).` : `Carrying ${template.carried} lb, over your capacity of ${capacity} lb: your Speed is 5 ft in battle.`);
 
     const missing = [...new Set(ctx.features)].filter(f => f !== "fighting-style-feature" && !Arena.Features.byId[f]);
     if (missing.length) warnings.push(`Not implemented yet: ${missing.join(", ")}.`);

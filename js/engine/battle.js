@@ -199,9 +199,15 @@
 
     usedThisTurn(c, key) { return c._once?.[key] === `${this.round}:${this.turnIndex}`; }
 
-    walkLeft(c) { return c.turn && R().walkSpeed(c) > 0 ? Math.max(0, R().walkSpeed(c) + c.turn.dashFeet - c.turn.moved) : 0; }
-    flyLeft(c) { return c.turn && R().flySpeed(c) > 0 ? Math.max(0, R().flySpeed(c) + c.turn.dashFeet - c.turn.moved) : 0; }
-    swimLeft(c) { return c.turn && R().swimSpeed(c) > 0 ? Math.max(0, R().swimSpeed(c) + c.turn.dashFeet - c.turn.moved) : 0; }
+    walkLeft(c) { return c.turn && R().walkSpeed(c) > 0 ? Math.max(0, R().walkSpeed(c) + this.dashFor(c, R().walkSpeed(c)) - c.turn.moved) : 0; }
+    flyLeft(c) { return c.turn && R().flySpeed(c) > 0 ? Math.max(0, R().flySpeed(c) + this.dashFor(c, R().flySpeed(c)) - c.turn.moved) : 0; }
+    swimLeft(c) { return c.turn && R().swimSpeed(c) > 0 ? Math.max(0, R().swimSpeed(c) + this.dashFor(c, R().swimSpeed(c)) - c.turn.moved) : 0; }
+
+    dashFor(c, modeSpeed) {
+      const feet = c.turn?.dashFeet || 0, flat = Math.min(feet, c.turn?.dashFlat || 0), best = R().speed(c);
+      if (!feet || best <= 0) return feet;
+      return Math.round((feet - flat) * modeSpeed / best) + flat;
+    }
     movementLeft(c) { return Math.max(this.walkLeft(c), this.flyLeft(c), this.swimLeft(c)); }
 
     costOf(actor, action, sel = {}) {
@@ -414,7 +420,8 @@
         amount = this.saveDamage(target, roll.total, save.success, zone.half, zone.save.ability);
         if (amount !== roll.total) note += amount ? " → halved" : " → no damage";
       }
-      if (amount > 0) await this.dealDamage(target, amount, zone.type, { attacker: owner, detail: `${zone.name}: ${note}` });
+
+      if (amount > 0) await this.dealDamage(target, amount, zone.type, { attacker: owner, detail: `${zone.name}: ${note}`, source: zone.onDown ? { name: zone.name, onDown: zone.onDown } : undefined });
     }
 
     movementMapFor(c, maxCost = null, route = {}) {
@@ -740,6 +747,7 @@
         attacksLeft: 0,
         moved: 0,
         dashFeet: 0,
+        dashFlat: 0,
         disengaged: false,
         slotSpellCast: false,
         startZ: c.z || 0,
@@ -2224,6 +2232,7 @@
       c.noBody = !Arena.Bodies.leavesBody(c);
       c.diedRound = this.round;
       c.repose = null;
+      c.exhaustionAtDeath = R().exhaustionLevel(c);
       c.dead = true;
       c.hp = 0;
       c.tempHp = 0;
@@ -2259,6 +2268,10 @@
         if (spot) { c.x = spot.x; c.y = spot.y; }
       }
       this.addEffect(c, "prone", { source: c });
+
+      const tired = (c.exhaustionAtDeath || 0) - 1;
+      c.exhaustionAtDeath = 0;
+      if (tired > 0) this.addEffect(c, "exhaustion", { source: c, data: { level: tired, _direct: true } });
       this.log(`${c.name} returns to life with ${c.hp === 1 ? "1 hit point" : `${c.hp} hit points`}${source ? ` (${source})` : ""}!`, { kind: "heal" });
       this.changed();
     }
@@ -2488,6 +2501,12 @@
       c.maxHp += n; c._maxHpLost = 0;
       this.log(`${c.name}'s Hit Point maximum is restored (+${n}).`, { actor: c });
       this.changed();
+    }
+
+    rollHitDice(c, n, opts = {}) {
+      const die = c.hitDice?.die || 8;
+      if (R().effectDefs(c).some(x => x.def.maxHitDice)) return { total: n * die, text: `${n} × ${die} (maximum: Potion of Vitality)` };
+      return D().roll(`${n}d${die}`, opts);
     }
 
     addExhaustion(c, levels = 1, source = null) {

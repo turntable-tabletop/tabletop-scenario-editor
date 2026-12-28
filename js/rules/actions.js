@@ -302,7 +302,9 @@
         text: "Gain extra movement equal to your Speed for this turn.",
         async run(battle, actor) {
 
-          actor.turn.dashFeet += R().speed(actor) + actor.features.reduce((s, f) => s + (f.dashBonus || 0), 0);
+          const flat = actor.features.reduce((s, f) => s + (f.dashBonus || 0), 0);
+          actor.turn.dashFeet += R().speed(actor) + flat;
+          actor.turn.dashFlat = (actor.turn.dashFlat || 0) + flat;
           battle.log(`${actor.name} dashes.`, { actor });
         }
       },

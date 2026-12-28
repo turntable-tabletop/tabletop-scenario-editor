@@ -261,7 +261,7 @@
     return (c.abilities?.str || 0) * 15 * CARRY_MULT[Math.min(5, sizeRank(c) + (pb ? 1 : 0))] + (c.template?.carryBonus || 0);
   }
 
-  const overloaded = c => c.kind === "hero" && (c.template?.carried || 0) > carryCapacity(c);
+  const overloaded = c => c.kind === "hero" && !c.template?.ignoresOverload && (c.template?.carried || 0) > carryCapacity(c);
 
   const exhaustionLevel = c => c.effects.find(e => e.key === "exhaustion")?.data.level || 0;
 

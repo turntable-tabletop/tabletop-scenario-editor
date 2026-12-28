@@ -12,6 +12,10 @@
   const near = (b, a, t, ft) => b.distance(a, t) <= ft;
 
   Arena.Effects.add({
+    vitality: {
+      name: "Potion of Vitality", tone: "good", maxHitDice: true,
+      text: "For 24 hours, each Hit Point Die it spends restores its maximum number of Hit Points."
+    },
     oiled: {
       name: "Covered in oil", tone: "bad", text: "The next Fire damage it takes is increased by 5.",
       reduceIncoming(battle, c, info, e) { if ((info.byType.fire || 0) > 0) { info.byType.fire += 5; battle.removeEffect(c, e); battle.log(`The oil on ${c.name} ignites (+5 Fire).`, { actor: c }); } }
@@ -332,9 +336,9 @@
       if (!b.resize(t, old + 1)) b.log(`There's no room for ${t.name} to grow; it stays its size but still gains the other benefits.`, {});
       b.addEffect(t, "enlarged", { source: a, data: { oldSize: old } });
     }, estimate: (b, a) => R().hasEffect(a, "enlarged") ? 0 : a.attacksPerAction * 2 });
-  potion("potion-of-vitality", { text: () => "Removes all Exhaustion levels and ends the Poisoned condition.",
-    effect: async (b, a, t) => { b.removeEffect(t, "poisoned"); b.removeExhaustion(t); },
-    estimate: (b, a, t) => (R().hasEffect(t, "poisoned") ? 4 : 0) + 4 * R().exhaustionLevel(t), arena: "partial", missing: "Hit Point Dice healing for 24 hours." });
+  potion("potion-of-vitality", { text: () => "Removes all Exhaustion levels and ends the Poisoned condition; for 24 hours each Hit Point Die you spend restores its maximum.",
+    effect: async (b, a, t) => { b.removeEffect(t, "poisoned"); b.removeExhaustion(t); if (!t.effects.some(e => e.key === "vitality")) b.addEffect(t, "vitality", { source: a }); },
+    estimate: (b, a, t) => (R().hasEffect(t, "poisoned") ? 4 : 0) + 4 * R().exhaustionLevel(t) });
   potion("elixir-of-health", { text: () => "Ends Blinded, Deafened, Paralyzed and Poisoned.",
     effect: async (b, a, t) => { for (const k of ["blinded", "deafened", "paralyzed", "poisoned"]) b.removeEffect(t, k); },
     estimate: (b, a, t) => ["blinded", "paralyzed", "poisoned"].some(k => R().hasEffect(t, k)) ? 8 : 0 });

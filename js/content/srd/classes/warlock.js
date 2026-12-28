@@ -342,7 +342,7 @@
         h.extraDamage.push({ expr: "1d6", type, label: "Lifedrinker" });
         if (a.hitDice?.left > 0 && a.hp < a.maxHp && await K.askUse(battle, a, "Lifedrinker", `Spend a Hit Point Die to heal? (${a.hitDice.left} left)`, () => a.maxHp - a.hp >= a.hitDice.die)) {
           a.hitDice.left--;
-          const r = D().roll(`1d${a.hitDice.die}`);
+          const r = battle.rollHitDice(a, 1);
           h.afterDamage.push(() => { battle.heal(a, Math.max(1, r.total + R().abilityMod(a, "con")), "Lifedrinker"); });
         }
       }

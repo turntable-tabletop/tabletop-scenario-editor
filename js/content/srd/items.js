@@ -796,7 +796,7 @@
     },
 
     "eyes-of-charming": { arena: "full", compile(ctx, inst, api) { api.resource(3, "Eyes of Charming charges"); for (const n of [1, 2, 3]) api.spell("charm-person", { cost: n, level: n, dc: 13 }); } },
-    "boots-of-striding-and-springing": { arena: "full", compile(ctx, inst, api) { ctx.minSpeed = Math.max(ctx.minSpeed || 0, 30); api.feature("jump-boost"); } }
+    "boots-of-striding-and-springing": { arena: "full", compile(ctx, inst, api) { ctx.minSpeed = Math.max(ctx.minSpeed || 0, 30); ctx.armorNoStr = true; ctx.template.ignoresOverload = true; api.feature("jump-boost"); } }
   };
 
   const HOOKS = ["onAttackHit", "attackerMods", "targetMods", "saveMods", "allySaveMods", "rescueOptions", "initiativeMods", "onTurnStart", "onBattleStart", "reduceIncoming", "ignoresResistance", "noCriticals", "ignoresDifficultTerrain", "allyInitiativeAdvantage"];
