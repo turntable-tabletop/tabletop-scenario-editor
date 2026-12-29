@@ -472,7 +472,7 @@
 
       const climb = !fly && !lev && R().climbing(c);
       const levitate = lev ? (lev.data.self ? { minZ: Math.max(0, Math.min(c.z || 0, z0 - 20)), maxZ: Math.max(c.z || 0, Math.min(this.grid.maxZ(c.size), z0 + 20)) } : { minZ: c.z || 0, maxZ: c.z || 0 })
-        : climb ? { minZ: 0, maxZ: this.grid.maxZ(c.size), climb: true, noCeiling: climb === "walls" } : null;
+        : climb ? { minZ: this.grid.lowestFloor(), maxZ: this.grid.maxZ(c.size), climb: true, noCeiling: climb === "walls" } : null;
       return G().movementMap(this.grid, c, {
         maxCost: fly ? Math.max(ground, air) : ground,
         fly, maxAirCost: levitate ? ground : air, maxZ: this.grid.maxZ(c.size), levitate,
@@ -487,6 +487,8 @@
         passDoor: d => Arena.Objects.opensOnTheWay(this, this.doorOpener(c), d) ? 0 : null,
 
         waterWalk: R().effectDefs(c).some(x => x.def.waterWalk),
+
+        pitClimb: this.grid.lowestFloor() < 0 ? 10 : 0,
         ...route
       });
     }
@@ -1060,15 +1062,18 @@
       if (R().levitation(c)) return true;
       if (R().effectDefs(c).some(x => x.def.aloft)) return true;
       if (R().climbing(c) && this.clingsAt(c, c, R().climbing(c) === "walls")) return true;
+
+      if (c._clingAt === `${c.x},${c.y},${c.z}` && !R().hasEffect(c, "prone") && !R().isIncapacitated(c) && this.clingsAt(c, c, true, true)) return true;
       if (!R().canFly(c)) return false;
       if (R().canHover(c)) return true;
       return !(R().hasEffect(c, "prone") || R().isIncapacitated(c) || R().flySpeed(c) === 0);
     }
 
-    clingsAt(c, pos = c, wallsOnly = false) {
+    clingsAt(c, pos = c, wallsOnly = false, edge = false) {
       const z = pos.z ?? c.z ?? 0, g = this.grid;
       if (!wallsOnly && g.ceiling != null && z >= g.maxZ(c.size) - 5) return true;
-      for (let y = pos.y - 1; y <= pos.y + c.size; y++) for (let x = pos.x - 1; x <= pos.x + c.size; x++) if (g.inBounds(x, y) && (g.isWall(x, y) || g.groundAt(x, y) > z)) return true;
+
+      for (let y = pos.y - 1; y <= pos.y + c.size; y++) for (let x = pos.x - 1; x <= pos.x + c.size; x++) if (g.inBounds(x, y) && (g.isWall(x, y) || g.groundAt(x, y) > z || edge && g.groundAt(x, y) >= z && !g.isPit(x, y))) return true;
       return false;
     }
 
@@ -1095,7 +1100,8 @@
 
     nearestFreeSquare(c) {
       for (let r = 1; r < Math.max(this.grid.width, this.grid.height); r++) {
-        for (const p of G().ring(c.x, c.y, r)) if (this.canStandAt(c, p.x, p.y, 0)) return p;
+
+        for (const p of G().ring(c.x, c.y, r)) if (this.canStandAt(c, p.x, p.y, 0) && !G().footprint(p.x, p.y, c.size).some(k => this.grid.isPit(k.x, k.y))) return p;
       }
       return null;
     }
@@ -1231,6 +1237,8 @@
 
           const before = { x: c.x, y: c.y, z: c.z, size: c.size };
           c.x = step.x; c.y = step.y; c.z = step.z ?? c.z;
+
+          if (this.grid.lowestFloor() < 0 && !R().canFly(c) && !c._jumping && Arena.Geometry.aloft(c) && G().footprint(c.x, c.y, c.size).every(k => this.grid.pitDepth(k.x, k.y) > 0)) c._clingAt = `${c.x},${c.y},${c.z}`; else c._clingAt = null;
           Arena.Swallow?.sync(this, c);
           c.turn.moved += cost;
 
@@ -2020,7 +2028,8 @@
     }
 
     fullyOverPit(c, x = c.x, y = c.y) {
-      return G().footprint(x, y, c.size).every(cell => this.grid.isPit(cell.x, cell.y));
+
+      return G().footprint(x, y, c.size).every(cell => this.grid.isBottomless(cell.x, cell.y));
     }
 
     pitAfterPush(c, source) {

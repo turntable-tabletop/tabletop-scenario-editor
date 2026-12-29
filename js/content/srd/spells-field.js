@@ -105,7 +105,10 @@
       text: "The ground shakes in the area: at the end of each of your turns, creatures on the ground there make a Dexterity save or fall Prone and lose Concentration.",
       async onTurnEnd(battle, c, e) {
         const z = battle.zones.find(x => x.id === e.data.zoneId);
-        if (z) await shake(battle, c, z, e.data.dc);
+        if (!z) return;
+
+        if (e.data.fissures) { e.data.fissures = false; await openFissures(battle, c, z, e.data.dc); }
+        await shake(battle, c, z, e.data.dc);
       }
     },
     rubbleBuried: {
@@ -116,6 +119,59 @@
       saveMods(ctx) { if (ctx.ability === "dex") ctx.dis("buried"); }
     }
   });
+
+  const FISSURE_DIRS = [{ id: "ns", label: "North–south", dx: 0, dy: 1 }, { id: "ew", label: "East–west", dx: 1, dy: 0 }, { id: "nesw", label: "Northeast–southwest", dx: 1, dy: -1 }, { id: "nwse", label: "Northwest–southeast", dx: 1, dy: 1 }];
+  function fissureCells(battle, zone, p, dir) {
+    const g = battle.grid, len = Math.hypot(dir.dx, dir.dy), nx = -dir.dy / len, ny = dir.dx / len;
+    const r = Math.ceil(zone.radius / 5) + 1, out = [];
+    for (let y = Math.max(0, zone.y - r); y <= Math.min(g.height - 1, zone.y + r); y++) for (let x = Math.max(0, zone.x - r); x <= Math.min(g.width - 1, zone.x + r); x++) {
+      const off = ((x - p.x) * nx + (y - p.y) * ny) * 5;
+      if (off < -5 || off >= 5) continue;
+      if (!battle.inZone(zone, { x, y, z: 0, size: 1 })) continue;
+      const t = g.get(x, y);
+      if (t === "wall" || g.doorAt(x, y) || Arena.Objects.objectAt(g, x, y) || g.isBottomless(x, y)) continue;
+      out.push({ x, y });
+    }
+    return out;
+  }
+  async function openFissures(battle, actor, zone, dc) {
+    const g = battle.grid, n = D().roll("1d6").total;
+    battle.log(`The earth splits: ${n} fissure${n > 1 ? "s" : ""} open.`, { actor });
+    for (let i = 0; i < n; i++) {
+
+      const best = (() => {
+        let top = null;
+        for (const e of battle.combatants.filter(o => !o.dead && !R().isRemoved(o) && !Arena.Geometry.aloft(o) && battle.inZone(zone, o))) for (const dir of FISSURE_DIRS) {
+          const cells = fissureCells(battle, zone, e, dir);
+          const v = battle.combatants.filter(o => !o.dead && !Arena.Geometry.aloft(o) && cells.some(k => battle.covers(o, k.x, k.y))).reduce((s, o) => s + (battle.hostile(actor, o) ? battle.failChance(o, "dex", dc) : -1.5), 0);
+          if (!top || v > top.v) top = { v, p: { x: e.x, y: e.y }, dir };
+        }
+        return top && top.v > 0 ? top : null;
+      })();
+      const p = await battle.pickSquare(actor, { title: `Earthquake: fissure ${i + 1} of ${n}`, text: "Pick a square the fissure runs through (Cancel: it opens somewhere harmless).", valid: (x, y) => battle.inZone(zone, { x, y, z: 0, size: 1 }) ? true : "Outside the earthquake", ai: () => best?.p || null });
+      if (!p) continue;
+      const dirId = await battle.ask(actor, { title: "Earthquake", text: "Which way does the fissure run?", options: FISSURE_DIRS.map(d => ({ id: d.id, label: d.label, primary: d === (best?.dir || FISSURE_DIRS[0]) })), ai: () => (best?.dir || FISSURE_DIRS[0]).id });
+      const dir = FISSURE_DIRS.find(d => d.id === dirId) || FISSURE_DIRS[0];
+      const cells = fissureCells(battle, zone, p, dir);
+      if (!cells.length) continue;
+      const depth = D().roll("1d10").total * 10;
+      const inIt = o => !o.dead && !R().isRemoved(o) && !Arena.Geometry.aloft(o) && cells.some(k => battle.covers(o, k.x, k.y));
+      const caught = battle.combatants.filter(inIt);
+      const saved = [];
+      for (const t of caught) { const sv = await battle.savingThrow(t, "dex", dc, { label: "Fissure", by: actor }); if (sv.success) saved.push(t); }
+      for (const k of cells) g.setPitDepth(k.x, k.y, depth);
+      battle.log(`A fissure ${depth} ft deep tears open.`, { actor });
+      for (const t of saved) {
+
+        let spot = null;
+        for (let r = 1; !spot && r < 30; r++) spot = Arena.Geometry.ring(t.x, t.y, r).find(q => Arena.Geometry.footprint(q.x, q.y, t.size).every(k => g.inBounds(k.x, k.y) && g.get(k.x, k.y) !== "pit") && battle.canStandAt(t, q.x, q.y, 0)) || null;
+        if (spot) { t.x = spot.x; t.y = spot.y; t.z = g.standZ(spot.x, spot.y, t.size); battle.log(`${t.name} rides the edge of the fissure.`, { actor: t }); }
+      }
+      for (const t of caught.filter(o => !saved.includes(o))) battle.log(`${t.name} falls into the fissure!`, { actor: t });
+      battle.changed();
+      await battle.resolveFalls();
+    }
+  }
 
   async function quakeStructures(battle, actor, zone, dc) {
     const O = Arena.Objects, g = battle.grid;
@@ -581,14 +637,14 @@
       estimate(battle, actor, sel) { return actor.concentration ? 0 : tkValue(battle, actor, sel.targets[0], this.casting(actor).dc) * 2; }
     },
     {
-      ...base({ name: "Earthquake", level: 8, concentration: true, text: "Concentration. The ground shakes in a 100-foot radius within 500 ft for 1 minute; it's Difficult Terrain. When you cast it and at the end of each of your turns, each creature on the ground there makes a Dexterity save; on a failure it falls Prone and its Concentration is broken. Structures in the area (doors and breakable walls) take 50 Bludgeoning damage each time; one that collapses makes creatures within half its height save (Dex) or take 12d6 Bludgeoning, fall Prone and be buried (DC 20 Strength (Athletics) action to dig out), half damage only on a success. (Fissures aren't simulated.)" }),
+      ...base({ name: "Earthquake", level: 8, concentration: true, text: "Concentration. The ground shakes in a 100-foot radius within 500 ft for 1 minute; it's Difficult Terrain. When you cast it and at the end of each of your turns, each creature on the ground there makes a Dexterity save; on a failure it falls Prone and its Concentration is broken. Structures in the area (doors and breakable walls) take 50 Bludgeoning damage each time; one that collapses makes creatures within half its height save (Dex) or take 12d6 Bludgeoning, fall Prone and be buried (DC 20 Strength (Athletics) action to dig out), half damage only on a success. Fissures: at the end of the turn you cast it, 1d6 fissures open where you choose (not under structures), each 1d10 × 10 ft deep and 10 ft wide, running straight across the area; a creature where one opens makes a Dexterity save or falls in (on a success it moves with the edge). Climbing out costs 1 extra foot per foot." }),
       ...areaMethods({ shape: "sphere", radius: 100, range: 500 }),
       tags: ["spell", "concentration", "zone"],
       summary(actor) { return `DC ${this.casting(actor).dc} DEX · Prone, lose Concentration`; },
       async run(battle, actor, sel) {
         const dc = this.casting(actor).dc;
         battle.log(`${actor.name} casts Earthquake.`, { actor });
-        const e = battle.addEffect(actor, "earthquake", { source: actor, data: { dc } });
+        const e = battle.addEffect(actor, "earthquake", { source: actor, data: { dc, fissures: true } });
         battle.startConcentration(actor, "Earthquake", [{ target: actor, effect: e }]);
         const zone = battle.addZone({ owner: actor, name: "Earthquake", x: sel.point.x, y: sel.point.y, radius: 100, concentration: true, affectsAll: true, enter: false, endTurn: false, slows: true, groundOnly: true });
         e.data.zoneId = zone.id;

@@ -111,6 +111,21 @@
 
     floorFt(x, y) { return this.groundAt(x, y); }
 
+    setPitDepth(x, y, ft, look = null) {
+      if (!this.inBounds(x, y)) return;
+      this.set(x, y, "pit", look, -Math.max(FEET_PER_SQUARE, Math.round((ft || 0) / FEET_PER_SQUARE) * FEET_PER_SQUARE));
+    }
+
+    lowestFloor() {
+      if (!this.heights) return 0;
+      if (this._lowRev !== this.rev) { let lo = 0; for (const h of this.heights) if (h < lo) lo = h; this._low = lo; this._lowRev = this.rev; }
+      return this._low;
+    }
+
+    pitDepth(x, y) { return this.get(x, y) === "pit" ? Math.max(0, -this.groundAt(x, y)) : 0; }
+
+    isBottomless(x, y) { return this.get(x, y) === "pit" && !(this.groundAt(x, y) < 0); }
+
     setHeight(x, y, ft) {
       if (!this.inBounds(x, y) || (!ft && !this.heights) || this.get(x, y) === "wall") return;
       (this.heights = this.heights || new Array(this.tiles.length).fill(0))[y * this.width + x] = Math.max(0, Math.round((ft || 0) / FEET_PER_SQUARE) * FEET_PER_SQUARE);
@@ -119,21 +134,21 @@
 
     standZ(x, y, size = 1) {
       if (!this.heights) return 0;
-      let top = 0;
+      let top = -Infinity;
       for (const c of footprint(x, y, size)) top = Math.max(top, this.groundAt(c.x, c.y));
-      return top;
+      return top === -Infinity ? 0 : top;
     }
 
     isLevel(x, y, size = 1) {
       if (!this.heights || size <= 1) return true;
-      let lo = Infinity, hi = 0;
+      let lo = Infinity, hi = -Infinity;
       for (const c of footprint(x, y, size)) { const h = this.groundAt(c.x, c.y); lo = Math.min(lo, h); hi = Math.max(hi, h); }
       return hi - lo <= FEET_PER_SQUARE;
     }
 
     canHold(x, y, z = 0, { throughDoors = false } = {}) {
       const t = this.get(x, y);
-      return t !== "wall" && !(this.heights && z < this.groundAt(x, y)) && (throughDoors || !this.isClosedDoor(x, y)) && !this.isForce(x, y) && !(t === "pit" && !(z > 0)) && !(this.siege?.length && this.isSiegeBlock(x, y));
+      return t !== "wall" && !(this.heights && z < this.groundAt(x, y)) && (throughDoors || !this.isClosedDoor(x, y)) && !this.isForce(x, y) && !(t === "pit" && !(z > 0) && !(this.groundAt(x, y) < 0 && z >= this.groundAt(x, y))) && !(this.siege?.length && this.isSiegeBlock(x, y));
     }
 
     isForce(x, y) { return !!this.force && this.force.has(y * this.width + x); }
@@ -626,11 +641,17 @@
     let reached = null;
     heap.push({ x: mover.x, y: mover.y, z: z0, c: 0, p: hOf(mover.x, mover.y, z0) });
     const DIRS = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [1, 1, 0], [1, -1, 0], [-1, 1, 0], [-1, -1, 0]];
-    if (vertical) DIRS.push([0, 0, 1], [0, 0, -1]);
+
+    const pitClimb = raised && !fly && !lev && options.pitClimb ? options.pitClimb : 0;
+    const pitCell = (x, y) => grid.get(x, y) === "pit" && grid.groundAt(x, y) < 0;
+    const inPit = (x, y) => footprint(x, y, size).every(c => pitCell(c.x, c.y));
+
+    const pitTop = (x, y) => { let top = -Infinity; for (let yy = y - 1; yy <= y + size; yy++) for (let xx = x - 1; xx <= x + size; xx++) if (grid.inBounds(xx, yy) && !(xx >= x && xx < x + size && yy >= y && yy < y + size)) top = Math.max(top, grid.isWall(xx, yy) ? Infinity : grid.groundAt(xx, yy)); return top; };
+    if (vertical || pitClimb) DIRS.push([0, 0, 1], [0, 0, -1]);
 
     const hexDirs = HEX && [0, 1].map(par => {
       const d = neighbors(0, par).map(n => [n.x, n.y - par, 0]);
-      if (vertical) d.push([0, 0, 1], [0, 0, -1]);
+      if (vertical || pitClimb) d.push([0, 0, 1], [0, 0, -1]);
       return d;
     });
 
@@ -644,21 +665,36 @@
         const nx = cur.x + dx, ny = cur.y + dy;
 
         const heights = [];
-        if (raised && !dz && !lev && cur.z === curGround) {
+
+        let cling = false;
+        if (dz && !vertical) {
+
+          if (!pitClimb || !inPit(cur.x, cur.y)) continue;
+          const nz = cur.z + dz * FEET_PER_SQUARE;
+          if (nz < curGround || nz > Math.min(0, pitTop(cur.x, cur.y))) continue;
+          heights.push(nz); cling = true;
+        } else if (raised && !dz && !lev && cur.z === curGround) {
           const g1 = groundOf(nx, ny);
           if (Math.abs(g1 - cur.z) <= FEET_PER_SQUARE && grid.isLevel(nx, ny, size)) heights.push(g1);
           if (vertical && g1 < cur.z && cur.z <= maxZ) heights.push(cur.z);
+
+          else if (pitClimb && g1 < cur.z - FEET_PER_SQUARE && inPit(nx, ny) && pitTop(nx, ny) >= cur.z) { heights.push(cur.z); cling = true; }
+        } else if (pitClimb && !dz && cur.z > curGround) {
+
+          const g1 = groundOf(nx, ny);
+          if (g1 >= cur.z && g1 - cur.z <= FEET_PER_SQUARE && grid.isLevel(nx, ny, size)) heights.push(g1);
+          else if (inPit(nx, ny) && cur.z > groundOf(nx, ny) && pitTop(nx, ny) >= cur.z) { heights.push(cur.z); cling = true; }
         } else heights.push(cur.z + dz * FEET_PER_SQUARE);
         for (const nz of heights) {
-          if (dz || !raised ? nz < minZ || nz > maxZ : false) continue;
+          if (!cling && (dz || !raised ? nz < minZ || nz > maxZ : false)) continue;
           if (lev && (!dz || (lev.climb && nz > 0)) && !nearSurface(nx, ny, nz)) continue;
           if (!enterable(nx, ny, nz)) continue;
 
           if (!HEX && dx && dy && (!enterable(cur.x + dx, cur.y, nz) || !enterable(cur.x, cur.y + dy, nz))) continue;
-          const base = dz ? FEET_PER_SQUARE : lev ? (lev.climb ? (nz === 0 ? stepCost(nx, ny, nz) : FEET_PER_SQUARE) : 2 * FEET_PER_SQUARE) : stepCost(nx, ny, nz);
+          const base = cling ? pitClimb : dz ? FEET_PER_SQUARE : lev ? (lev.climb ? (nz === 0 ? stepCost(nx, ny, nz) : FEET_PER_SQUARE) : 2 * FEET_PER_SQUARE) : stepCost(nx, ny, nz);
           const nc = cur.c + base + extraCost({ x: nx, y: ny, z: nz }, base, cur) + doorCost(nx, ny);
 
-          const inAir = nz > (raised ? groundOf(nx, ny) : 0) || cur.z > curGround;
+          const inAir = !pitClimb && (nz > (raised ? groundOf(nx, ny) : 0) || cur.z > curGround);
           if (nc > (inAir ? maxAirCost : inWater(nx, ny, nz) ? waterBudget : maxCost)) continue;
           const k = k3(nx, ny, nz);
           if (nc < (cost.get(k) ?? Infinity)) {

@@ -613,6 +613,9 @@
         } else if (t === "pit") {
           ctx.fillStyle = col.pit; ctx.fillRect(x * S, y * S, S, S);
           if (S >= 12) { ctx.fillStyle = col.pitDeep; ctx.fillRect(x * S + S * 0.18, y * S + S * 0.18, S * 0.64, S * 0.64); }
+
+          const dep = g.pitDepth?.(x, y);
+          if (dep && S >= 18) { ctx.fillStyle = col.floor; ctx.font = `${Math.round(S * 0.3)}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(`${dep}`, x * S + S / 2, y * S + S / 2); }
         }
       }
     }
@@ -2236,6 +2239,7 @@
       }
       if (t === "water" && S >= 14) { const c = G.cellCenter(x, y); waves(c.x * S, c.y * S, S, col.waterLine); }
       if (t === "pit" && S >= 12) { path(x, y, S * 0.2); ctx.fillStyle = col.pitDeep; ctx.fill(); }
+      if (t === "pit" && S >= 18 && app.grid.pitDepth?.(x, y)) { const c = G.cellCenter(x, y); ctx.fillStyle = col.floor; ctx.font = `${Math.round(S * 0.3)}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(`${app.grid.pitDepth(x, y)}`, c.x * S, c.y * S); }
       if (t === "low") {
         const c = G.cellCenter(x, y);
         ctx.fillStyle = col.wall; ctx.fillRect((c.x - 0.45) * S, (c.y - 0.18) * S, 0.9 * S, 0.36 * S);
