@@ -1110,8 +1110,24 @@
         await this.offerNearby("creatureFalls", { creature: c, feet, falling: [c, ...this._falls.map(f => f.c)] });
 
         if (R().hookSources(c).some(({ owner }) => owner.safeFall)) { this.log(`${c.name} drifts down and lands unharmed.`, { actor: c }); this.changed(); continue; }
+
+        let halved = false;
+        if (R().canReact(c) && G().footprint(c.x, c.y, c.size).some(q => this.grid.isWater(q.x, q.y))) {
+          const choice = await this.ask(c, {
+            title: "Falling into water",
+            text: `${c.name} is falling ${feet} ft into water. Use your Reaction to hit the surface head or feet first (DC 15 Strength (Athletics) or Dexterity (Acrobatics) check: half damage on a success)?`,
+            options: [{ id: "yes", label: "Try it", primary: true }, { id: "no", label: "Don't" }],
+            ai: () => "yes"
+          });
+          if (choice === "yes") {
+            c.reactionAvailable = false;
+            const how = this.bestCheck(c, [{ ability: "str", skill: "athletics" }, { ability: "dex", skill: "acrobatics" }]);
+            halved = (await this.abilityCheck(c, how.ability, 15, { skill: how.skill, label: "Dive into the water" })).success;
+          }
+        }
         const r = D().roll(`${dice}d6`);
-        const dealt = await this.dealDamage(c, r.total, "bludgeoning", { source: { name: "Falling" }, detail: `Falling ${feet} ft: ${r.text}` });
+        const total = halved ? Math.floor(r.total / 2) : r.total;
+        const dealt = await this.dealDamage(c, total, "bludgeoning", { source: { name: "Falling" }, detail: `Falling ${feet} ft: ${r.text}${halved ? " → halved (into water)" : ""}` });
         if (dealt > 0 && !c.dead && !R().hasEffect(c, "prone")) this.addEffect(c, "prone", { source: c });
       }
     }
@@ -1258,6 +1274,7 @@
     spareOpportunity(c) {
       return c._spareOpportunity > 0 && !R().isIncapacitated(c) && !c._timeFrozen && !R().effectDefs(c).some(x => x.def.noReactions);
     }
+
     opportunityProvokers(c, next) {
       if (c.features.some(f => f.noOpportunityAttacks) || c._noOpportunityMove) return [];
       return this.enemiesOf(c).filter(e =>
