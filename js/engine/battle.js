@@ -817,16 +817,18 @@
 
     expireEffects(id, at) {
       for (const o of this.combatants) {
-        const before = o.effects.length, expired = [];
-        o.effects = o.effects.filter(e => {
-          if (!e.ends || e.ends.id !== id || e.ends.at !== at) return true;
-          if (e.ends.skip > 0) { e.ends.skip--; return true; }
-          Arena.Effects.def(e.key).onRemove?.(this, o, e);
+        const expired = [];
+        for (const e of o.effects) {
+          if (!e.ends || e.ends.id !== id || e.ends.at !== at) continue;
+          if (e.ends.skip > 0) { e.ends.skip--; continue; }
           expired.push(e);
-          return false;
-        });
+        }
+        if (!expired.length) continue;
+
+        o.effects = o.effects.filter(e => !expired.includes(e));
+        for (const e of expired) Arena.Effects.def(e.key).onRemove?.(this, o, e);
         for (const e of expired) this.endLinked(o, e);
-        if (o.effects.length !== before) this.changed();
+        this.changed();
       }
     }
 
