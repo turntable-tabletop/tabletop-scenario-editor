@@ -1625,7 +1625,8 @@
       };
 
       if (mode === "ranged") {
-        const threatened = this.enemiesOf(attacker).some(e => R().isActive(e) && !R().isIncapacitated(e) && this.distance(pos, e) <= 5);
+
+        const threatened = this.enemiesOf(attacker).some(e => R().isActive(e) && !R().isIncapacitated(e) && this.distance(pos, e) <= 5 && Arena.Vision.canSee(this, e, attacker, { targetAt: pos }));
 
         const waived = key => attacker.features.some(f => typeof f[key] === "function" ? f[key](action, attacker) : !!f[key]);
         if (threatened && !waived("ignoreRangedInMelee")) ctx.dis("enemy within 5 feet");
@@ -2021,7 +2022,12 @@
         await this.wait(120);
         if (target.dead || overPits && this.fullyOverPit(target)) break;
       }
-      if (moved) this.log(`${target.name} is ${pull ? "pulled" : "pushed"} ${moved} feet.`, { actor: source });
+      if (moved) {
+        this.log(`${target.name} is ${pull ? "pulled" : "pushed"} ${moved} feet.`, { actor: source });
+
+        this.checkGrapples();
+        this.leftZones(target);
+      }
       if (overPits && !target.dead) this.pitAfterPush(target, source);
     }
 
