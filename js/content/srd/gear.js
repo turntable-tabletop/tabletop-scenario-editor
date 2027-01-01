@@ -233,7 +233,7 @@
         api.action({ id: `stabilize-${inst.uid}`, name: "Healer's Kit: stabilize", cost: "action", resource: key, tags: ["item", "heal"], target: { type: "creature", who: "ally", range: 5, },
           targetDead: false, text: "Stabilize a creature at 0 Hit Points within 5 ft.",
           validTarget: (b, a, t, from = a) => t.hp > 0 ? "Not dying" : t.stable ? "Already stable" : b.distance({ ...a, x: from.x, y: from.y }, t) <= 5 ? true : "Out of reach",
-          async run(b, a, sel) { const t = sel.targets[0]; t.stable = true; b.log(`${a.name} stabilizes ${t.name}.`, { actor: a }); },
+          async run(b, a, sel) { const t = sel.targets[0]; b.stabilize(t); b.log(`${a.name} stabilizes ${t.name}.`, { actor: a }); },
           estimate: (b, a, sel) => sel.targets[0].hp <= 0 && !sel.targets[0].stable ? 6 : 0 });
       } },
     { id: "torch", name: "Torch", price: "1 CP",

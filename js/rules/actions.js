@@ -352,7 +352,7 @@
         async run(battle, actor, sel) {
           const t = sel.targets[0];
           const r = await battle.abilityCheck(actor, "wis", 10, { skill: "medicine", label: `stabilize ${t.name}` });
-          if (r.success) { t.stable = true; battle.log(`${actor.name} stabilizes ${t.name}.`, { actor }); }
+          if (r.success) { battle.stabilize(t); battle.log(`${actor.name} stabilizes ${t.name}.`, { actor }); }
         },
 
         estimate: (b, a, sel) => { const t = sel.targets[0]; return t.hp <= 0 && !t.stable ? (2 + 3 * t.deathSaves.fail) * b.checkChance(a, [{ ability: "wis", skill: "medicine" }], 10) : 0; }

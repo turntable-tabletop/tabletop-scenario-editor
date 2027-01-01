@@ -877,7 +877,7 @@
       },
       async run(battle, actor, sel) {
         const t = sel.targets[0];
-        t.stable = true;
+        battle.stabilize(t);
         battle.log(`${actor.name} casts Spare the Dying: ${t.name} is stable.`, { actor, kind: "heal" });
       },
       estimate: (b, a, sel) => sel.targets[0].hp <= 0 && !sel.targets[0].stable ? 4 : 0

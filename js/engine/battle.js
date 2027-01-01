@@ -2130,13 +2130,16 @@
 
       let dealt = 0, first = true;
       const dealtByType = {};
+
+      const conc = { taken: 0 };
       for (const [type, amount] of entries) {
-        const d = await this.applyDamage(target, amount, type, { ...opts, detail: first ? opts.detail : "" });
+        const d = await this.applyDamage(target, amount, type, { ...opts, detail: first ? opts.detail : "", concTaken: conc });
         dealt += d;
         if (d > 0) dealtByType[type] = (dealtByType[type] || 0) + d;
         first = false;
         if (target.dead) break;
       }
+      if (conc.taken > 0 && target.concentration && !target.dead && target.hp > 0) await this.concentrationCheck(target, conc.taken, opts.attacker);
       target._lastDamageByType = dealtByType;
 
       if (dealt > 0) for (const { owner, effect } of R().hookSources(target)) if (owner.onDamaged) await owner.onDamaged(this, target, dealt, opts, effect);
@@ -2150,7 +2153,7 @@
       return dealt;
     }
 
-    async applyDamage(target, amount, type, { attacker, source, crit = false, detail = "" } = {}) {
+    async applyDamage(target, amount, type, { attacker, source, crit = false, detail = "", concTaken = null } = {}) {
       if (target.dead) return 0;
       let mult = this.damageMultiplier(target, type, attacker, source);
 
@@ -2233,7 +2236,8 @@
           }
         }
       } else if (target.concentration && taken > 0) {
-        await this.concentrationCheck(target, taken, attacker);
+        if (concTaken) concTaken.taken += taken;
+        else await this.concentrationCheck(target, taken, attacker);
       }
       this.changed();
       return dmg;
@@ -2336,7 +2340,13 @@
       else { ds.fail++; outcome = "a failure"; }
       this.log(`${c.name} makes a death saving throw: ${outcome}.`, { kind: "save", actor: c, detail: `d20 ${r.rolls.join(", ")}${v !== r.value ? ` → ${v}` : ""} · ${ds.success} successes, ${ds.fail} failures` });
       if (ds.fail >= 3) this.kill(c, `${c.name} dies.`);
-      else if (ds.success >= 3) { c.stable = true; this.log(`${c.name} is stable.`, { actor: c }); }
+      else if (ds.success >= 3) { this.stabilize(c); this.log(`${c.name} is stable.`, { actor: c }); }
+      this.changed();
+    }
+
+    stabilize(c) {
+      c.stable = true;
+      c.deathSaves = { success: 0, fail: 0 };
       this.changed();
     }
 
@@ -2521,11 +2531,13 @@
       this.changed();
     }
 
-    reduceMaxHp(c, amount, source = null) {
-      const n = Math.min(amount, c.maxHp - 1);
+    reduceMaxHp(c, amount, source = null, opts = {}) {
+      if (c.dead) return 0;
+      const n = Math.min(amount, c.maxHp - (opts.min || 0));
       if (!(n > 0)) return 0;
       c.maxHp -= n; c.hp = Math.min(c.hp, c.maxHp);
       c._maxHpLost = (c._maxHpLost || 0) + n;
+      if (c.maxHp <= 0) this.kill(c, `${c.name}'s Hit Point maximum drops to 0, and it dies.`);
       this.changed();
       return n;
     }
